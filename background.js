@@ -405,6 +405,8 @@ let searchState = {
   completedTotal: 0,
   spoofedUserAgent: "edg",
   taskStatusesDate: "",
+  activeAccountId: "",
+  activeDayCycleKey: "",
   dailyPointsLedger: {},
   taskStatuses: {
     checkin: { state: "idle", text: "Sẵn sàng" },
@@ -548,11 +550,19 @@ async function loadSettings() {
     "taskStatuses",
     "dailyPointsLedger",
     "taskStatusesDate",
+    "activeAccountId",
+    "activeDayCycleKey",
     "farmDefaultMigratedV2",
     "smartDefaultMigratedV1",
     "dailyDefaultMigratedV1",
     "visualDefaultMigratedV1"
   ]);
+  if (storageData.activeAccountId) {
+    searchState.activeAccountId = storageData.activeAccountId;
+  }
+  if (storageData.activeDayCycleKey) {
+    searchState.activeDayCycleKey = storageData.activeDayCycleKey;
+  }
   const todayStr = getLocalTodayStr();
   if (storageData.taskStatusesDate === todayStr && storageData.taskStatuses) {
     const mergedStatuses = {
@@ -6751,36 +6761,37 @@ async function doDailySet(keepTabOpen = false, options = {}) {
 let _lastEarnHtml = "";
 let _lastEarnDplId = "";
 
-function parseVisualSearchStreakFromRsc(rscText) {
-  if (!rscText) {
+function parsePartnerStreakFromRsc(rscText, partnerName = "visualsearch") {
+  if (!rscText || !partnerName) {
     return null;
   }
-  const objs = extractAllJsonObjectsContaining(rscText, "\"partner\":\"visualsearch\"");
+  const needle = "\"partner\":\"" + partnerName + "\"";
+  const objs = extractAllJsonObjectsContaining(rscText, needle);
   if (!objs || objs.length === 0) {
     return null;
   }
-  // Tránh lấy nhầm object telemetry { "partner": "visualsearch", "complete": 0|1, "total": 1 } đứng đầu RSC
   const fullObj = objs.find(
     o =>
       o &&
-      o.partner === "visualsearch" &&
+      o.partner === partnerName &&
       (o.isCurrentDayCompleted !== undefined ||
         o.activitiesCompleted !== undefined ||
         Array.isArray(o.dailyPoints) ||
-        o.isEnabled !== undefined)
+        o.isEnabled !== undefined ||
+        o.totalDays !== undefined)
   ) || null;
   const instObj = objs.find(
-    o => o && o.partner === "visualsearch" && o.complete !== undefined
+    o => o && o.partner === partnerName && o.complete !== undefined
   ) || null;
 
   if (!fullObj && !instObj) {
     return null;
   }
 
-  const actCompleted = fullObj
+  const actCompleted = fullObj && fullObj.activitiesCompleted !== undefined
     ? (Number(fullObj.activitiesCompleted) || 0)
     : (Number(instObj?.complete) || 0);
-  const actTotal = fullObj
+  const actTotal = fullObj && fullObj.activitiesTotal !== undefined
     ? (Number(fullObj.activitiesTotal) || 1)
     : (Number(instObj?.total) || 1);
   const instDone = instObj
@@ -6793,18 +6804,88 @@ function parseVisualSearchStreakFromRsc(rscText) {
   );
 
   return {
+    partner: partnerName,
     isEnabled: fullObj ? Boolean(fullObj.isEnabled) : isDone,
     isCurrentDayCompleted: isDone,
     activitiesCompleted: isDone && actCompleted === 0 ? 1 : actCompleted,
     activitiesTotal: actTotal,
     completedDays: Number(fullObj?.completedDays) || (isDone ? 1 : 0),
     currentDay: Number(fullObj?.currentDay) || 0,
+    totalDays: Number(fullObj?.totalDays) || 7,
     dailyPoints: Array.isArray(fullObj?.dailyPoints) ? fullObj.dailyPoints : null,
     destinationUrl: fullObj?.destinationUrl || "",
-    activationOfferId: fullObj?.activationOfferId || "",
-    activationHash: fullObj?.activationHash || "",
+    activationOfferId: fullObj?.activationOfferId && fullObj.activationOfferId !== "$undefined" ? fullObj.activationOfferId : "",
+    activationHash: fullObj?.activationHash && fullObj.activationHash !== "$undefined" ? fullObj.activationHash : "",
     activationActivityType: Number(fullObj?.activationActivityType) || 0
   };
+}
+
+function parseVisualSearchStreakFromRsc(rscText) {
+  return parsePartnerStreakFromRsc(rscText, "visualsearch");
+}
+
+function parseCheckInStreakFromRsc(rscText) {
+  return parsePartnerStreakFromRsc(rscText, "bingapp");
+}
+
+function syncAccountAndCycleContext(vm, rscText = "") {
+  let detectedAccId = String(vm?.userId || "").trim();
+  if (!detectedAccId && rscText) {
+    const ph = extractJsonAfterKey(rscText, "pointsHistory");
+    if (ph?.lifetime && (ph.lifetime.earn !== undefined || ph.lifetime.spend !== undefined)) {
+      detectedAccId = "lt_" + (ph.lifetime.earn || 0) + "_" + (ph.lifetime.spend || 0);
+    }
+  }
+
+  let detectedCycleKey = "";
+  if (rscText) {
+    const expMatch = rscText.match(/"expiresAt"\s*:\s*"\$?D?(\d{4}-\d{2}-\d{2}T[^"]+)"/);
+    if (expMatch && expMatch[1]) {
+      detectedCycleKey = expMatch[1];
+    }
+  }
+  if (!detectedCycleKey && vm?.flyoutResult) {
+    detectedCycleKey = getFlyoutTodayKey(vm);
+  }
+
+  let didReset = false;
+  if (detectedAccId && searchState.activeAccountId && searchState.activeAccountId !== detectedAccId) {
+    console.log("[BingAutoSearch] 🔄 Phát hiện đổi tài khoản Microsoft (" + searchState.activeAccountId + " → " + detectedAccId + ") — làm mới toàn bộ trạng thái!");
+    _lastKnownToken = null;
+    _lastKnownEmail = null;
+    _cachedAccountAge = null;
+    didReset = true;
+  }
+  if (detectedCycleKey && searchState.activeDayCycleKey && searchState.activeDayCycleKey !== detectedCycleKey) {
+    console.log("[BingAutoSearch] 🌅 Phát hiện chu kỳ ngày Rewards mới (" + searchState.activeDayCycleKey + " → " + detectedCycleKey + ") — làm mới trạng thái ngày!");
+    didReset = true;
+  }
+
+  if (detectedAccId) {
+    searchState.activeAccountId = detectedAccId;
+  }
+  if (detectedCycleKey) {
+    searchState.activeDayCycleKey = detectedCycleKey;
+  }
+
+  if (didReset) {
+    searchState.taskStatuses = createDefaultTaskStatuses();
+    searchState.dailyPointsLedger = createDefaultPointsLedger();
+    searchState.taskStatusesDate = getLocalTodayStr();
+    chrome.storage.local.set({
+      activeAccountId: searchState.activeAccountId,
+      activeDayCycleKey: searchState.activeDayCycleKey,
+      taskStatuses: searchState.taskStatuses,
+      dailyPointsLedger: searchState.dailyPointsLedger,
+      taskStatusesDate: searchState.taskStatusesDate
+    }).catch(() => {});
+  } else if (detectedAccId || detectedCycleKey) {
+    chrome.storage.local.set({
+      activeAccountId: searchState.activeAccountId,
+      activeDayCycleKey: searchState.activeDayCycleKey
+    }).catch(() => {});
+  }
+  return didReset;
 }
 
 async function fetchVisualSearchStreakStatus() {
@@ -7595,6 +7676,10 @@ async function fetchRewardsQuickOverview(force = false) {
     const earnHtml = earnSettled.status === "fulfilled" ? earnSettled.value : "";
     const earnRsc = earnHtml ? extractRscStreamText(earnHtml) : "";
 
+    // Tự động phát hiện đổi tài khoản hoặc sang chu kỳ ngày mới để xóa trạng thái cũ
+    syncAccountAndCycleContext(vm, earnRsc);
+
+    // 1. Search PC & Search Mobile (luôn ghi đè theo dữ liệu thực tế trên server)
     const pcObj = earnRsc ? extractJsonAfterKey(earnRsc, "pointsCounters") : null;
     if (pcObj) {
       let pcDone = parseInt(pcObj.pc?.progress) || 0;
@@ -7605,73 +7690,166 @@ async function fetchRewardsQuickOverview(force = false) {
         pcDone = parseInt(pcObj.bingSearch.progress) || 0;
         pcMax = parseInt(pcObj.bingSearch.max) || 0;
       }
-      if (pcMax > 0) {
+      if (pcMax > 0 && searchState.taskStatuses.searchpc?.state !== "running") {
+        recordTaskPoints("searchpc", { points: pcDone, maxPoints: pcMax });
         if (pcDone >= pcMax) {
           setTaskStatus("searchpc", "done", "✅ " + pcDone + "/" + pcMax + "đ", false);
-        } else if (searchState.taskStatuses.searchpc?.state === "idle") {
-          setTaskStatus("searchpc", "idle", pcDone + "/" + pcMax + "đ", false);
+        } else if (pcDone > 0) {
+          setTaskStatus("searchpc", "warn", pcDone + "/" + pcMax + "đ", false);
+        } else {
+          setTaskStatus("searchpc", "idle", "0/" + pcMax + "đ", false);
         }
       }
-      if (mobileMax > 0) {
-        if (mobileDone >= mobileMax) {
+      if (searchState.taskStatuses.searchmobile?.state !== "running") {
+        recordTaskPoints("searchmobile", { points: mobileDone, maxPoints: mobileMax });
+        if (mobileMax === 0) {
+          setTaskStatus("searchmobile", "done", "Lv1 (0đ)", false);
+        } else if (mobileDone >= mobileMax) {
           setTaskStatus("searchmobile", "done", "✅ " + mobileDone + "/" + mobileMax + "đ", false);
-        } else if (searchState.taskStatuses.searchmobile?.state === "idle") {
-          setTaskStatus("searchmobile", "idle", mobileDone + "/" + mobileMax + "đ", false);
+        } else if (mobileDone > 0) {
+          setTaskStatus("searchmobile", "warn", mobileDone + "/" + mobileMax + "đ", false);
+        } else {
+          setTaskStatus("searchmobile", "idle", "0/" + mobileMax + "đ", false);
         }
       }
     }
 
-    if (vm?.flyoutResult) {
+    // 2. Daily Set (luôn ghi đè theo số thẻ chưa làm thực tế)
+    if (vm?.flyoutResult && searchState.taskStatuses.dailyset?.state !== "running") {
       const todayKey = getFlyoutTodayKey(vm);
       const dsToday = vm.flyoutResult.dailySetPromotions?.[todayKey];
       if (Array.isArray(dsToday) && dsToday.length > 0) {
         const pendingDs = dsToday.filter(p => p && !p.complete && p.isRewardable !== false && p.exclusiveLockedFeatureStatus !== "locked").length;
         if (pendingDs === 0) {
           setTaskStatus("dailyset", "done", "✅ " + dsToday.length + "/" + dsToday.length + " thẻ", false);
-        } else if (searchState.taskStatuses.dailyset?.state === "idle") {
-          setTaskStatus("dailyset", "idle", "Còn " + pendingDs + "/" + dsToday.length + " thẻ", false);
+        } else {
+          setTaskStatus("dailyset", "warn", "Chưa làm " + pendingDs + "/" + dsToday.length + " thẻ", false);
         }
       }
     }
 
+    // 3. Visual Search Streak (luôn ghi đè cả khi chưa làm — ví dụ Day 3/7, Activity 0/1)
     const parsedOverviewVs = earnRsc ? parseVisualSearchStreakFromRsc(earnRsc) : null;
     let vsUpdated = false;
-    if (parsedOverviewVs) {
+    if (parsedOverviewVs && searchState.taskStatuses.visualsearch?.state !== "running") {
       vsUpdated = true;
       if (parsedOverviewVs.isCurrentDayCompleted) {
         setTaskStatus("visualsearch", "done", "✅ Ngày " + (parsedOverviewVs.completedDays || 1) + "/7", false);
-      } else if (searchState.taskStatuses.visualsearch?.state === "idle") {
-        setTaskStatus("visualsearch", "idle", "Chưa xong (" + (parsedOverviewVs.activitiesCompleted || 0) + "/" + (parsedOverviewVs.activitiesTotal || 1) + ")", false);
+      } else {
+        const activeDay = parsedOverviewVs.currentDay || ((parsedOverviewVs.completedDays || 0) + 1);
+        recordTaskPoints("visualsearch", { points: 0, detail: "Chưa hoàn thành hôm nay" });
+        setTaskStatus("visualsearch", "warn", "Chưa làm · Ngày " + activeDay + "/7", false);
       }
     }
-    if (!vsUpdated && vm?.flyoutResult?.dailyCheckInPromotion?.attributes) {
+    if (!vsUpdated && vm?.flyoutResult?.dailyCheckInPromotion?.attributes && searchState.taskStatuses.visualsearch?.state !== "running") {
       const attrs = vm.flyoutResult.dailyCheckInPromotion.attributes;
       if (attrs.partner_visualsearch_completed !== undefined) {
         const isVsDone = String(attrs.partner_visualsearch_completed).toLowerCase() === "true";
         const cDays = parseInt(attrs.partner_visualsearch_currentStep, 10) || 0;
         if (isVsDone) {
           setTaskStatus("visualsearch", "done", "✅ Ngày " + cDays + "/7", false);
-        } else if (searchState.taskStatuses.visualsearch?.state === "idle") {
-          setTaskStatus("visualsearch", "idle", "Chưa xong (0/1)", false);
+        } else {
+          recordTaskPoints("visualsearch", { points: 0, detail: "Chưa hoàn thành hôm nay" });
+          setTaskStatus("visualsearch", "warn", "Chưa làm (0/1)", false);
         }
       }
     }
 
-    const claimPts = parseClaimablePointsFromRsc(earnRsc, vm);
-    if (claimPts > 0 && searchState.taskStatuses.claim?.state !== "running") {
-      setTaskStatus("claim", "warn", "🎁 Có " + claimPts + "đ chờ nhận", false);
-    } else if (claimPts === 0 && searchState.taskStatuses.claim?.state === "idle") {
-      setTaskStatus("claim", "idle", "0đ chờ nhận", false);
+    // 4. Daily Check-In (đọc trực tiếp từ streak "bingapp" trên /earn RSC!)
+    const parsedCheckIn = earnRsc ? parseCheckInStreakFromRsc(earnRsc) : null;
+    if (parsedCheckIn && searchState.taskStatuses.checkin?.state !== "running") {
+      if (parsedCheckIn.isCurrentDayCompleted) {
+        const savedPts = searchState.dailyPointsLedger?.checkin?.points || 0;
+        setTaskStatus(
+          "checkin",
+          "done",
+          savedPts > 0 ? "✅ +" + savedPts + "đ" : "✅ Ngày " + (parsedCheckIn.completedDays || 1) + "/7",
+          false
+        );
+      } else {
+        recordTaskPoints("checkin", { points: 0, detail: "Chưa điểm danh hôm nay" });
+        const ciDay = parsedCheckIn.currentDay || ((parsedCheckIn.completedDays || 0) + 1);
+        setTaskStatus("checkin", "warn", "Chưa làm · Ngày " + ciDay + "/7", false);
+      }
     }
 
-    // Overview cho Explore on Bing
-    if (searchState.taskStatuses.explore?.state === "idle") {
+    // 5. Read to Earn (nếu có cached token của đúng tài khoản hiện tại thì đồng bộ live SAAndroid)
+    if (searchState.taskStatuses.readtoearn?.state !== "running") {
+      let validTok = null;
+      if (_lastKnownToken) {
+        try {
+          const pl = JSON.parse(atob(_lastKnownToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+          if (!pl.exp || pl.exp * 1000 > Date.now() + 60000) validTok = _lastKnownToken;
+        } catch (e) {}
+      }
+      if (validTok) {
+        try {
+          const saRes = await fetchAppDashboardChannel(validTok, "SAAndroid", "us");
+          await disableBingAppUA();
+          if (saRes.ok) {
+            const promos = Array.isArray(saRes.data?.response?.promotions) ? saRes.data.response.promotions : [];
+            const rPromo = promos.find(p => {
+              const t = String(p?.attributes?.type || "").toLowerCase();
+              const oid = String(p?.attributes?.offerid || p?.name || "").toLowerCase();
+              return t === "msnreadearn" || oid === "enus_readarticle3_30points";
+            });
+            if (rPromo) {
+              const rProg = parseInt(rPromo.attributes?.pointprogress, 10) || 0;
+              const rMax = parseInt(rPromo.attributes?.pointmax, 10) || 30;
+              recordTaskPoints("readtoearn", { points: rProg, maxPoints: rMax });
+              if (isAppPromoComplete(rPromo) || rProg >= rMax) {
+                setTaskStatus("readtoearn", "done", "✅ " + rProg + "/" + rMax + "đ", false);
+              } else if (rProg > 0) {
+                setTaskStatus("readtoearn", "warn", rProg + "/" + rMax + "đ", false);
+              } else {
+                setTaskStatus("readtoearn", "idle", "0/" + rMax + "đ", false);
+              }
+            }
+          }
+        } catch (e) {}
+      }
+    }
+
+    // 6. Quest / Punchcard (đọc trực tiếp tiến độ các thẻ Quest từ /earn RSC)
+    if (earnRsc && searchState.taskStatuses.quest?.state !== "running") {
+      const qTaskMatches = [...earnRsc.matchAll(/"(\d+)\/(\d+)\s+tasks"/gi)];
+      if (qTaskMatches.length > 0) {
+        let sumDone = 0;
+        let sumAll = 0;
+        for (const m of qTaskMatches) {
+          sumDone += parseInt(m[1], 10) || 0;
+          sumAll += parseInt(m[2], 10) || 0;
+        }
+        if (sumAll > 0) {
+          if (sumDone >= sumAll) {
+            setTaskStatus("quest", "done", "✅ " + sumDone + "/" + sumAll + " mốc", false);
+          } else {
+            setTaskStatus("quest", "idle", sumDone + "/" + sumAll + " mốc", false);
+          }
+        }
+      }
+    }
+
+    // 7. Claim Bonus Points
+    const claimPts = parseClaimablePointsFromRsc(earnRsc, vm);
+    if (searchState.taskStatuses.claim?.state !== "running") {
+      if (claimPts > 0) {
+        setTaskStatus("claim", "warn", "🎁 Có " + claimPts + "đ chờ nhận", false);
+      } else {
+        const claimedToday = searchState.dailyPointsLedger?.claim?.points || 0;
+        setTaskStatus("claim", claimedToday > 0 ? "done" : "idle", claimedToday > 0 ? "✅ +" + claimedToday + "đ" : "0đ chờ nhận", false);
+      }
+    }
+
+    // 8. Explore on Bing (luôn ghi đè không bị kẹt bởi state === "idle")
+    if (searchState.taskStatuses.explore?.state !== "running") {
       const exploreMap = new Map();
-      const collectEx = (raw, force) => {
+      const collectEx = (raw, forceCard) => {
         if (!raw) return;
         const oid = String(raw.offerId || raw.name || "").trim();
         if (!oid) return;
-        if (!force && !isExploreOnBingOffer(raw)) return;
+        const hasFields = Boolean(raw.hash || raw.title || raw.destination || raw.destinationUrl || raw.isCompleted !== undefined || raw.complete !== undefined || raw.attributes);
+        if (!forceCard && (!hasFields || !isExploreOnBingOffer(raw))) return;
         const prev = exploreMap.get(oid) || {};
         exploreMap.set(oid, {
           isCompleted: Boolean(prev.isCompleted || raw.isCompleted || raw.complete || raw.isRewardable === false),
@@ -7694,15 +7872,17 @@ async function fetchRewardsQuickOverview(force = false) {
         if (pendingEx === 0 && doneEx > 0) {
           setTaskStatus("explore", "done", "✅ " + doneEx + "/" + exList.length + " thẻ", false);
         } else if (pendingEx > 0) {
-          setTaskStatus("explore", "idle", "Còn " + pendingEx + "/" + exList.length + " thẻ", false);
+          setTaskStatus("explore", "warn", "Còn " + pendingEx + "/" + exList.length + " thẻ", false);
+        } else {
+          setTaskStatus("explore", "idle", "Đang khóa", false);
         }
       } else {
         setTaskStatus("explore", "idle", "Không có thẻ", false);
       }
     }
 
-    // Overview cho Streak Protection & Perk
-    if (earnRsc && searchState.taskStatuses.streakperk?.state === "idle") {
+    // 9. Streak Protection & Perk (luôn ghi đè)
+    if (earnRsc && searchState.taskStatuses.streakperk?.state !== "running") {
       const spInfo = parseStreakProtectionFromRsc(earnRsc);
       const perksInfo = detectSearchMultiplierPerks(earnRsc, null);
       const pendingPerk = perksInfo.find(p => !p.isCompleted);
@@ -8080,8 +8260,6 @@ async function runStandaloneStreakPerk() {
 
 async function fetchFullDoneSummary() {
   ensureTodayTaskStatuses();
-  const ledger = searchState.dailyPointsLedger || createDefaultPointsLedger();
-  const statuses = searchState.taskStatuses || createDefaultTaskStatuses();
 
   // Kiểm tra token OAuth trong bộ nhớ (không bật tab login mới)
   let validCachedToken = null;
@@ -8127,6 +8305,11 @@ async function fetchFullDoneSummary() {
   const earnRsc = earnHtml ? extractRscStreamText(earnHtml) : "";
   const dashRsc = dashHtml ? extractRscStreamText(dashHtml) : "";
   const combinedRsc = earnRsc + "\n" + dashRsc;
+
+  // Đồng bộ tài khoản & chu kỳ ngày trước khi đọc ledger/statuses
+  syncAccountAndCycleContext(vm, combinedRsc);
+  const ledger = searchState.dailyPointsLedger || createDefaultPointsLedger();
+  const statuses = searchState.taskStatuses || createDefaultTaskStatuses();
 
   // 1. Account Balance, Level, Official Today Points
   let availablePoints = null;
@@ -8215,10 +8398,21 @@ async function fetchFullDoneSummary() {
     }
   }
 
-  // 4. Daily Check-In (SAIOS + App Sapphire)
+  // 4. Daily Check-In (SAIOS + /earn RSC bingapp)
   let ciPts = ledger.checkin?.points || 0;
   let ciDone = statuses.checkin?.state === "done";
   let ciDetail = ledger.checkin?.detail || statuses.checkin?.text || "Sẵn sàng";
+  const rscCheckIn = combinedRsc ? parseCheckInStreakFromRsc(combinedRsc) : null;
+  if (rscCheckIn) {
+    ciDone = Boolean(rscCheckIn.isCurrentDayCompleted);
+    if (!ciDone && !saIos?.ok) {
+      ciPts = 0;
+      const ciDay = rscCheckIn.currentDay || ((rscCheckIn.completedDays || 0) + 1);
+      ciDetail = "Chưa điểm danh · Ngày " + ciDay + "/7";
+    } else if (ciDone && (!ciDetail || ciDetail === "Sẵn sàng")) {
+      ciDetail = "Đã điểm danh · Ngày " + (rscCheckIn.completedDays || 1) + "/7";
+    }
+  }
   if (saIos?.ok) {
     const { tzName } = getDeviceTimezone();
     const promos = Array.isArray(saIos.data?.response?.promotions) ? saIos.data.response.promotions : [];
@@ -8270,7 +8464,7 @@ async function fetchFullDoneSummary() {
     }
     if (calcDsEarned > dsPts) dsPts = calcDsEarned;
   }
-  const dsAllDone = (dsTotalCards > 0 && dsDoneCards >= dsTotalCards) || statuses.dailyset?.state === "done";
+  const dsAllDone = dsTotalCards > 0 ? (dsDoneCards >= dsTotalCards) : (statuses.dailyset?.state === "done");
 
   // 6. Explore on Bing
   let exPts = ledger.explore?.points || 0;
@@ -8312,40 +8506,56 @@ async function fetchFullDoneSummary() {
   if (calcExEarned > exPts) exPts = calcExEarned;
   const exIsDone = (exTotalCnt > 0 && exDoneCnt >= exTotalCnt) || (exTotalCnt === 0 && statuses.explore?.state === "done");
 
-  // 7. Visual Search Streak
+  // 7. Visual Search Streak (lấy dữ liệu live từ RSC/Flyout làm chuẩn)
   let vsDone = Boolean(ledger.visualsearch?.points > 0 || statuses.visualsearch?.state === "done");
   let vsDays = 0;
+  let vsActiveDay = 1;
   let vsMax = ledger.visualsearch?.maxPoints || 5;
   let vsPts = ledger.visualsearch?.points || 0;
   const parsedDoneVs = combinedRsc ? parseVisualSearchStreakFromRsc(combinedRsc) : null;
   if (parsedDoneVs) {
-    vsDone = Boolean(vsDone || parsedDoneVs.isCurrentDayCompleted);
-    vsDays = Math.max(vsDays, parsedDoneVs.completedDays || 0);
-    if (Array.isArray(parsedDoneVs.dailyPoints) && vsDays > 0) {
-      vsMax = Number(parsedDoneVs.dailyPoints[Math.max(0, vsDays - 1)]) || 5;
+    vsDone = Boolean(parsedDoneVs.isCurrentDayCompleted);
+    vsDays = parsedDoneVs.completedDays || 0;
+    vsActiveDay = parsedDoneVs.currentDay || (vsDays + 1);
+    const targetDayIdx = Math.max(0, (vsDone ? vsDays : vsActiveDay) - 1);
+    if (Array.isArray(parsedDoneVs.dailyPoints) && Number(parsedDoneVs.dailyPoints[targetDayIdx]) > 0) {
+      vsMax = Number(parsedDoneVs.dailyPoints[targetDayIdx]);
     }
     vsPts = vsDone ? Math.max(vsPts, vsMax) : 0;
-  }
-  if (vm?.flyoutResult?.dailyCheckInPromotion?.attributes) {
+  } else if (vm?.flyoutResult?.dailyCheckInPromotion?.attributes) {
     const attrs = vm.flyoutResult.dailyCheckInPromotion.attributes;
     if (attrs.partner_visualsearch_completed !== undefined) {
-      const fVsDone = String(attrs.partner_visualsearch_completed).toLowerCase() === "true";
-      const fDays = parseInt(attrs.partner_visualsearch_currentStep, 10) || 0;
-      if (fVsDone) {
-        vsDone = true;
-        vsDays = Math.max(vsDays, fDays || 1);
-        vsPts = Math.max(vsPts, vsMax || 5);
-      }
+      vsDone = String(attrs.partner_visualsearch_completed).toLowerCase() === "true";
+      vsDays = parseInt(attrs.partner_visualsearch_currentStep, 10) || 0;
+      vsActiveDay = vsDays + 1;
+      vsPts = vsDone ? Math.max(vsPts, vsMax || 5) : 0;
     }
   }
-  if (vsDone && statuses.visualsearch?.state !== "done") {
+  if (vsDone) {
     setTaskStatus("visualsearch", "done", "✅ Ngày " + (vsDays || 1) + "/7", false);
+  } else if (parsedDoneVs) {
+    setTaskStatus("visualsearch", "warn", "Chưa làm · Ngày " + vsActiveDay + "/7", false);
   }
 
   // 8. Quest / Punchcard
   const questPts = ledger.quest?.points || 0;
-  const questState = statuses.quest?.state || "idle";
-  const questDetail = (statuses.quest?.text || ledger.quest?.detail || "Đã kiểm tra").replace(/^[\s✅⏳❌⚠️🎁⚡ℹ️⏹🛡️📅📰🎯🧭📷💰💻📱💎]+/u, "").trim();
+  let questState = statuses.quest?.state || "idle";
+  let questDetail = (statuses.quest?.text || ledger.quest?.detail || "Đã kiểm tra").replace(/^[\s✅⏳❌⚠️🎁⚡ℹ️⏹🛡️📅📰🎯🧭📷💰💻📱💎]+/u, "").trim();
+  if (earnRsc) {
+    const qMatches = [...earnRsc.matchAll(/"(\d+)\/(\d+)\s+tasks"/gi)];
+    if (qMatches.length > 0) {
+      let qDone = 0;
+      let qAll = 0;
+      for (const m of qMatches) {
+        qDone += parseInt(m[1], 10) || 0;
+        qAll += parseInt(m[2], 10) || 0;
+      }
+      if (qAll > 0) {
+        questDetail = qDone + "/" + qAll + " mốc nhiệm vụ";
+        questState = qDone >= qAll ? "done" : "idle";
+      }
+    }
+  }
 
   // 9. Streak Protection & 2x Perk
   const spInfo = combinedRsc ? parseStreakProtectionFromRsc(combinedRsc) : null;
@@ -8450,7 +8660,7 @@ async function fetchFullDoneSummary() {
       name: "Visual Search Streak",
       accent: "indigo",
       state: vsDone ? "done" : (statuses.visualsearch?.state === "error" ? "error" : "warn"),
-      detail: vsDone ? ("Chuỗi ngày " + (vsDays || 1) + "/7 streak") : "Chưa hoàn thành hôm nay",
+      detail: vsDone ? ("Chuỗi ngày " + (vsDays || 1) + "/7 streak") : ("Chưa làm · Ngày " + vsActiveDay + "/7 (0/1)"),
       points: vsPts,
       maxPoints: vsMax,
       actionType: "DO_VISUAL_SEARCH"

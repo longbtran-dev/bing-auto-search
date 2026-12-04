@@ -1014,7 +1014,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   refreshStatus();
-  syncRewardsOverview(false);
+  syncRewardsOverview(true);
 
   const appVersionEl = document.getElementById("appVersion");
   if (appVersionEl) {
