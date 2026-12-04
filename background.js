@@ -5808,6 +5808,16 @@ async function fetchExploreOnBingSnapshot() {
     addCg(raw.categoryGroup || raw.attributes?.category_group);
     const oid = String(raw.offerId || raw.name || raw.attributes?.offerid || "").trim();
     if (!oid) return;
+    const hasCardFields = Boolean(
+      raw.hash ||
+      raw.title ||
+      raw.destination ||
+      raw.destinationUrl ||
+      raw.isCompleted !== undefined ||
+      raw.complete !== undefined ||
+      raw.attributes
+    );
+    if (!forceExplore && !hasCardFields) return;
     if (!forceExplore && !isExploreOnBingOffer(raw)) return;
 
     const prev = offerMap.get(oid) || {};
@@ -6089,7 +6099,12 @@ function parseStreakProtectionFromRsc(rscText) {
   for (const o of foundObjs) {
     candidates.push(o);
   }
-  for (const obj of candidates) {
+  // Ưu tiên object có chứa remainingDays để không lấy nhầm object telemetry { streakCounter, isProtectionOn }
+  const withRemaining = candidates.find(
+    o => o && o.isProtectionOn !== undefined && (o.remainingDays !== undefined || o.remainingProtectionDays !== undefined || o.daysRemaining !== undefined)
+  );
+  const ordered = withRemaining ? [withRemaining, ...candidates] : candidates;
+  for (const obj of ordered) {
     if (!obj || obj.isProtectionOn === undefined) {
       continue;
     }
@@ -6736,6 +6751,62 @@ async function doDailySet(keepTabOpen = false, options = {}) {
 let _lastEarnHtml = "";
 let _lastEarnDplId = "";
 
+function parseVisualSearchStreakFromRsc(rscText) {
+  if (!rscText) {
+    return null;
+  }
+  const objs = extractAllJsonObjectsContaining(rscText, "\"partner\":\"visualsearch\"");
+  if (!objs || objs.length === 0) {
+    return null;
+  }
+  // Tránh lấy nhầm object telemetry { "partner": "visualsearch", "complete": 0|1, "total": 1 } đứng đầu RSC
+  const fullObj = objs.find(
+    o =>
+      o &&
+      o.partner === "visualsearch" &&
+      (o.isCurrentDayCompleted !== undefined ||
+        o.activitiesCompleted !== undefined ||
+        Array.isArray(o.dailyPoints) ||
+        o.isEnabled !== undefined)
+  ) || null;
+  const instObj = objs.find(
+    o => o && o.partner === "visualsearch" && o.complete !== undefined
+  ) || null;
+
+  if (!fullObj && !instObj) {
+    return null;
+  }
+
+  const actCompleted = fullObj
+    ? (Number(fullObj.activitiesCompleted) || 0)
+    : (Number(instObj?.complete) || 0);
+  const actTotal = fullObj
+    ? (Number(fullObj.activitiesTotal) || 1)
+    : (Number(instObj?.total) || 1);
+  const instDone = instObj
+    ? (Number(instObj.complete) >= (Number(instObj.total) || 1) && Number(instObj.complete) > 0)
+    : false;
+  const isDone = Boolean(
+    fullObj?.isCurrentDayCompleted === true ||
+    (actCompleted >= actTotal && actCompleted > 0) ||
+    instDone
+  );
+
+  return {
+    isEnabled: fullObj ? Boolean(fullObj.isEnabled) : isDone,
+    isCurrentDayCompleted: isDone,
+    activitiesCompleted: isDone && actCompleted === 0 ? 1 : actCompleted,
+    activitiesTotal: actTotal,
+    completedDays: Number(fullObj?.completedDays) || (isDone ? 1 : 0),
+    currentDay: Number(fullObj?.currentDay) || 0,
+    dailyPoints: Array.isArray(fullObj?.dailyPoints) ? fullObj.dailyPoints : null,
+    destinationUrl: fullObj?.destinationUrl || "",
+    activationOfferId: fullObj?.activationOfferId || "",
+    activationHash: fullObj?.activationHash || "",
+    activationActivityType: Number(fullObj?.activationActivityType) || 0
+  };
+}
+
 async function fetchVisualSearchStreakStatus() {
   const status = {
     availablePoints: null,
@@ -6817,30 +6888,29 @@ async function fetchVisualSearchStreakStatus() {
       if (pcObj && pcObj.totalPoints !== undefined) {
         status.todayPoints = parseInt(pcObj.totalPoints, 10) || 0;
       }
-      const streakObjs = extractAllJsonObjectsContaining(rsc, "\"partner\":\"visualsearch\"");
-      const streakObj = streakObjs.find(o => o && o.partner === "visualsearch") || null;
-      if (streakObj) {
+      const parsedVs = parseVisualSearchStreakFromRsc(rsc);
+      if (parsedVs) {
         status.streakExists = true;
-        status.isEnabled = Boolean(streakObj.isEnabled);
-        status.isCurrentDayCompleted = Boolean(streakObj.isCurrentDayCompleted);
-        status.activitiesCompleted = Number(streakObj.activitiesCompleted) || 0;
-        status.activitiesTotal = Number(streakObj.activitiesTotal) || 1;
-        status.completedDays = Number(streakObj.completedDays) || 0;
-        status.currentDay = Number(streakObj.currentDay) || 0;
-        if (Array.isArray(streakObj.dailyPoints)) {
-          status.dailyPoints = streakObj.dailyPoints;
+        status.isEnabled = Boolean(status.isEnabled || parsedVs.isEnabled);
+        status.isCurrentDayCompleted = Boolean(status.isCurrentDayCompleted || parsedVs.isCurrentDayCompleted);
+        status.activitiesCompleted = Math.max(status.activitiesCompleted, parsedVs.activitiesCompleted);
+        status.activitiesTotal = parsedVs.activitiesTotal || status.activitiesTotal || 1;
+        status.completedDays = Math.max(status.completedDays, parsedVs.completedDays);
+        status.currentDay = parsedVs.currentDay || status.currentDay;
+        if (Array.isArray(parsedVs.dailyPoints)) {
+          status.dailyPoints = parsedVs.dailyPoints;
         }
-        if (streakObj.destinationUrl) {
-          status.destinationUrl = streakObj.destinationUrl;
+        if (parsedVs.destinationUrl) {
+          status.destinationUrl = parsedVs.destinationUrl;
         }
-        if (streakObj.activationOfferId) {
-          status.activationOfferId = streakObj.activationOfferId;
+        if (parsedVs.activationOfferId) {
+          status.activationOfferId = parsedVs.activationOfferId;
         }
-        if (streakObj.activationHash) {
-          status.activationHash = streakObj.activationHash;
+        if (parsedVs.activationHash) {
+          status.activationHash = parsedVs.activationHash;
         }
-        if (Number(streakObj.activationActivityType) > 0) {
-          status.activationActivityType = Number(streakObj.activationActivityType);
+        if (parsedVs.activationActivityType > 0) {
+          status.activationActivityType = parsedVs.activationActivityType;
         }
         status.source = status.source ? status.source + "+earn_rsc" : "earn_rsc";
       }
@@ -7564,24 +7634,14 @@ async function fetchRewardsQuickOverview(force = false) {
       }
     }
 
-    const vsMarkerIdx = earnRsc.indexOf("\"partner\":\"visualsearch\"");
+    const parsedOverviewVs = earnRsc ? parseVisualSearchStreakFromRsc(earnRsc) : null;
     let vsUpdated = false;
-    if (vsMarkerIdx !== -1) {
-      const searchBackStart = Math.max(0, vsMarkerIdx - 700);
-      const sub = earnRsc.slice(searchBackStart, vsMarkerIdx);
-      const streakKeyIdx = sub.lastIndexOf("\"streak\":");
-      if (streakKeyIdx !== -1) {
-        const braceIdx = earnRsc.indexOf("{", searchBackStart + streakKeyIdx);
-        const streakObj = extractJsonFromStrAt(earnRsc, braceIdx);
-        if (streakObj && streakObj.partner === "visualsearch") {
-          vsUpdated = true;
-          const isVsDone = Boolean(streakObj.isCurrentDayCompleted || (Number(streakObj.activitiesCompleted) >= (Number(streakObj.activitiesTotal) || 1) && Number(streakObj.activitiesCompleted) > 0));
-          if (isVsDone) {
-            setTaskStatus("visualsearch", "done", "✅ Ngày " + (streakObj.completedDays || 1) + "/7", false);
-          } else if (searchState.taskStatuses.visualsearch?.state === "idle") {
-            setTaskStatus("visualsearch", "idle", "Chưa xong (" + (streakObj.activitiesCompleted || 0) + "/" + (streakObj.activitiesTotal || 1) + ")", false);
-          }
-        }
+    if (parsedOverviewVs) {
+      vsUpdated = true;
+      if (parsedOverviewVs.isCurrentDayCompleted) {
+        setTaskStatus("visualsearch", "done", "✅ Ngày " + (parsedOverviewVs.completedDays || 1) + "/7", false);
+      } else if (searchState.taskStatuses.visualsearch?.state === "idle") {
+        setTaskStatus("visualsearch", "idle", "Chưa xong (" + (parsedOverviewVs.activitiesCompleted || 0) + "/" + (parsedOverviewVs.activitiesTotal || 1) + ")", false);
       }
     }
     if (!vsUpdated && vm?.flyoutResult?.dailyCheckInPromotion?.attributes) {
@@ -8257,22 +8317,29 @@ async function fetchFullDoneSummary() {
   let vsDays = 0;
   let vsMax = ledger.visualsearch?.maxPoints || 5;
   let vsPts = ledger.visualsearch?.points || 0;
-  const vsStreakObjs = combinedRsc ? extractAllJsonObjectsContaining(combinedRsc, "\"partner\":\"visualsearch\"") : [];
-  const vsObj = vsStreakObjs.find(o => o && o.partner === "visualsearch");
-  if (vsObj) {
-    vsDone = Boolean(vsObj.isCurrentDayCompleted || (Number(vsObj.activitiesCompleted) >= (Number(vsObj.activitiesTotal) || 1) && Number(vsObj.activitiesCompleted) > 0));
-    vsDays = Number(vsObj.completedDays) || 0;
-    if (Array.isArray(vsObj.dailyPoints) && vsDays > 0) {
-      vsMax = Number(vsObj.dailyPoints[Math.max(0, vsDays - 1)]) || 5;
+  const parsedDoneVs = combinedRsc ? parseVisualSearchStreakFromRsc(combinedRsc) : null;
+  if (parsedDoneVs) {
+    vsDone = Boolean(vsDone || parsedDoneVs.isCurrentDayCompleted);
+    vsDays = Math.max(vsDays, parsedDoneVs.completedDays || 0);
+    if (Array.isArray(parsedDoneVs.dailyPoints) && vsDays > 0) {
+      vsMax = Number(parsedDoneVs.dailyPoints[Math.max(0, vsDays - 1)]) || 5;
     }
     vsPts = vsDone ? Math.max(vsPts, vsMax) : 0;
-  } else if (vm?.flyoutResult?.dailyCheckInPromotion?.attributes) {
+  }
+  if (vm?.flyoutResult?.dailyCheckInPromotion?.attributes) {
     const attrs = vm.flyoutResult.dailyCheckInPromotion.attributes;
     if (attrs.partner_visualsearch_completed !== undefined) {
-      vsDone = String(attrs.partner_visualsearch_completed).toLowerCase() === "true";
-      vsDays = parseInt(attrs.partner_visualsearch_currentStep, 10) || 0;
-      vsPts = vsDone ? Math.max(vsPts, 5) : 0;
+      const fVsDone = String(attrs.partner_visualsearch_completed).toLowerCase() === "true";
+      const fDays = parseInt(attrs.partner_visualsearch_currentStep, 10) || 0;
+      if (fVsDone) {
+        vsDone = true;
+        vsDays = Math.max(vsDays, fDays || 1);
+        vsPts = Math.max(vsPts, vsMax || 5);
+      }
     }
+  }
+  if (vsDone && statuses.visualsearch?.state !== "done") {
+    setTaskStatus("visualsearch", "done", "✅ Ngày " + (vsDays || 1) + "/7", false);
   }
 
   // 8. Quest / Punchcard
