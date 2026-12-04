@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bing Auto Search</title>
+    <link rel="stylesheet" href="popup.css">
+</head>
+
+<body>
+    <div class="app">
+        <!-- Header -->
+        <div class="header">
+            <div class="logo-section">
+                <div class="logo-icon">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                        <path
+                            d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"
+                            fill="white" />
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="app-title">Bing Auto Search</h1>
+                    <p class="app-subtitle">Tự động làm nhiệm vụ Microsoft Rewards</p>
+                </div>
+            </div>
+            <div class="status-badge" id="statusBadge">
+                <span class="status-dot"></span>
+                <span class="status-text">Sẵn sàng</span>
+            </div>
+        </div>
+
+        <!-- Progress Section -->
+        <div class="progress-section" id="progressSection">
+            <div class="progress-info">
+                <span class="progress-label">Tiến trình tìm kiếm</span>
+                <span class="progress-count" id="progressCount">0 / 30</span>
+            </div>
+            <div class="progress-bar">
+                <div class="progress-fill" id="progressFill"></div>
+            </div>
+            <div class="progress-details">
+                <span id="progressPercent">0%</span>
+                <span id="progressETA">--</span>
+            </div>
+        </div>
+
+        <!-- Quick Run & 1-Click Standalone Tasks -->
+        <div class="quick-actions-section">
+            <button class="btn-primary" id="startBtn">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                    <path d="M8 5v14l11-7z" fill="currentColor" />
+                </svg>
+                <span>Chạy tất cả (Theo tùy chọn)</span>
+            </button>
+            <button class="btn-danger hidden" id="stopBtn">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                    <rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor" />
+                </svg>
+                <span id="stopBtnLabel">Dừng tác vụ đang chạy</span>
+            </button>
+
+            <div class="live-task-banner hidden" id="liveTaskBanner"></div>
+
+            <div class="quick-header">
+                <span class="quick-title">⚡ Chạy lẻ từng tính năng (1-Click)</span>
+                <button class="btn-refresh-mini" id="syncOverviewBtn" title="Kiểm tra lại tiến độ điểm trên Rewards">↻ Kiểm tra</button>
+            </div>
+
+            <div class="quick-grid">
+                <button class="task-btn state-idle" id="btnCheckIn" data-task-key="checkin">
+                    <div class="task-btn-top">
+                        <span class="task-emoji">📅</span>
+                        <span class="task-name">Check-In</span>
+                    </div>
+                    <div class="task-status" id="st-checkin">Sẵn sàng</div>
+                </button>
+
+                <button class="task-btn state-idle" id="btnReadToEarn" data-task-key="readtoearn">
+                    <div class="task-btn-top">
+                        <span class="task-emoji">📰</span>
+                        <span class="task-name">Đọc báo</span>
+                    </div>
+                    <div class="task-status" id="st-readtoearn">Sẵn sàng</div>
+                </button>
+
+                <button class="task-btn state-idle" id="btnDailySet" data-task-key="dailyset">
+                    <div class="task-btn-top">
+                        <span class="task-emoji">🎁</span>
+                        <span class="task-name">Daily Set</span>
+                    </div>
+                    <div class="task-status" id="st-dailyset">Sẵn sàng</div>
+                </button>
+
+                <button class="task-btn state-idle" id="btnQuest" data-task-key="quest">
+                    <div class="task-btn-top">
+                        <span class="task-emoji">🎯</span>
+                        <span class="task-name">Làm Quest</span>
+                    </div>
+                    <div class="task-status" id="st-quest">Sẵn sàng</div>
+                </button>
+
+                <button class="task-btn state-idle" id="btnVisualSearch" data-task-key="visualsearch">
+                    <div class="task-btn-top">
+                        <span class="task-emoji">📷</span>
+                        <span class="task-name">Visual Search</span>
+                    </div>
+                    <div class="task-status" id="st-visualsearch">Sẵn sàng</div>
+                </button>
+
+                <button class="task-btn state-idle" id="btnClaimPoints" data-task-key="claim">
+                    <div class="task-btn-top">
+                        <span class="task-emoji">💰</span>
+                        <span class="task-name">Claim Điểm</span>
+                    </div>
+                    <div class="task-status" id="st-claim">Sẵn sàng</div>
+                </button>
+
+                <button class="task-btn state-idle" id="btnSearchPc" data-task-key="searchpc">
+                    <div class="task-btn-top">
+                        <span class="task-emoji">💻</span>
+                        <span class="task-name">Search PC</span>
+                    </div>
+                    <div class="task-status" id="st-searchpc">Sẵn sàng</div>
+                </button>
+
+                <button class="task-btn state-idle" id="btnSearchMobile" data-task-key="searchmobile">
+                    <div class="task-btn-top">
+                        <span class="task-emoji">📱</span>
+                        <span class="task-name">Search Mobile</span>
+                    </div>
+                    <div class="task-status" id="st-searchmobile">Sẵn sàng</div>
+                </button>
+            </div>
+        </div>
+
+        <!-- Mode Badge -->
+        <div class="mode-badge hidden" id="modeBadge">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                <path
+                    d="M13 3h-2v10h2V3zm4.83 2.17l-1.42 1.42A6.92 6.92 0 0 1 19 12c0 3.87-3.13 7-7 7s-7-3.13-7-7c0-2.27 1.08-4.28 2.76-5.56L6.34 5.02A8.96 8.96 0 0 0 3 12c0 4.97 4.03 9 9 9s9-4.03 9-9a8.96 8.96 0 0 0-3.17-6.83z"
+                    fill="currentColor" />
+            </svg>
+            <span id="modeBadgeText">Chế độ Desktop</span>
+        </div>
+
+        <!-- Settings Section -->
+        <div class="settings-section">
+            <h2 class="section-title">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                    <path
+                        d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"
+                        fill="currentColor" />
+                </svg>
+                Cài đặt số lượt & độ trễ
+            </h2>
+
+            <!-- Search Count -->
+            <div class="setting-item" id="desktopCountItem">
+                <div class="setting-info">
+                    <label class="setting-label" for="searchCount">
+                        <span id="searchCountLabel">Số lần tìm kiếm</span>
+                    </label>
+                    <span class="setting-desc" id="searchCountDesc">Tổng số lượt search trên Bing</span>
+                </div>
+                <div class="setting-control">
+                    <button class="btn-adjust" id="searchCountDown">−</button>
+                    <input type="number" id="searchCount" class="setting-input" value="30" min="1" max="100">
+                    <button class="btn-adjust" id="searchCountUp">+</button>
+                </div>
+            </div>
+
+            <div class="setting-item hidden" id="mobileCountItem">
+                <div class="setting-info">
+                    <label class="setting-label" for="mobileSearchCount">
+                        📱 Số lần Mobile
+                    </label>
+                    <span class="setting-desc">Số lượt search mobile (sau desktop)</span>
+                </div>
+                <div class="setting-control">
+                    <button class="btn-adjust" id="mobileCountDown">−</button>
+                    <input type="number" id="mobileSearchCount" class="setting-input" value="20" min="1" max="100">
+                    <button class="btn-adjust" id="mobileCountUp">+</button>
+                </div>
+            </div>
+
+            <!-- Delay Settings -->
+            <div class="setting-item">
+                <div class="setting-info">
+                    <label class="setting-label">⏱ Delay tìm kiếm (giây)</label>
+                    <span class="setting-desc">Random trong khoảng — tránh bị phát hiện</span>
+                </div>
+                <div class="setting-control range-control">
+                    <button class="btn-adjust" id="searchDelayMinDown">−</button>
+                    <input type="number" id="searchDelayMin" class="setting-input range-input" value="7" min="1"
+                        max="60">
+                    <button class="btn-adjust" id="searchDelayMinUp">+</button>
+                    <span class="range-separator">~</span>
+                    <button class="btn-adjust" id="searchDelayMaxDown">−</button>
+                    <input type="number" id="searchDelayMax" class="setting-input range-input" value="12" min="1"
+                        max="60">
+                    <button class="btn-adjust" id="searchDelayMaxUp">+</button>
+                </div>
+            </div>
+
+            <div class="setting-item">
+                <div class="setting-info">
+                    <label class="setting-label">🗂 Đóng tab sau (giây)</label>
+                    <span class="setting-desc">Random trong khoảng — giả lập đọc trang</span>
+                </div>
+                <div class="setting-control range-control">
+                    <button class="btn-adjust" id="tabCloseDelayMinDown">−</button>
+                    <input type="number" id="tabCloseDelayMin" class="setting-input range-input" value="3" min="1"
+                        max="120">
+                    <button class="btn-adjust" id="tabCloseDelayMinUp">+</button>
+                    <span class="range-separator">~</span>
+                    <button class="btn-adjust" id="tabCloseDelayMaxDown">−</button>
+                    <input type="number" id="tabCloseDelayMax" class="setting-input range-input" value="6" min="1"
+                        max="120">
+                    <button class="btn-adjust" id="tabCloseDelayMaxUp">+</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Options Section - Compact Grid -->
+        <div class="options-section">
+            <h2 class="section-title">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                    <path
+                        d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"
+                        fill="currentColor" />
+                </svg>
+                Tùy chọn (Khi bấm Chạy tất cả)
+            </h2>
+
+            <!-- Search Mode -->
+            <div class="option-group">
+                <div class="option-label">Chế độ Search</div>
+                <div class="option-btns">
+                    <button class="opt-btn active" data-mode="desktop" id="modeDesktop">💻 Desktop</button>
+                    <button class="opt-btn" data-mode="mobile" id="modeMobile">📱 Mobile</button>
+                    <button class="opt-btn" data-mode="both" id="modeBoth">🔄 Cả hai</button>
+                </div>
+            </div>
+
+            <!-- Search Style -->
+            <div class="option-group">
+                <div class="option-label">Kiểu tìm</div>
+                <div class="option-btns">
+                    <button class="opt-btn active" data-style="typing" id="styleTyping">⌨️ Nhập chữ</button>
+                    <button class="opt-btn" data-style="direct" id="styleDirect">⚡ Tìm thẳng</button>
+                </div>
+            </div>
+
+            <!-- Tab Visibility -->
+            <div class="option-group">
+                <div class="option-label">Hiển thị</div>
+                <div class="option-btns">
+                    <button class="opt-btn active" data-tab="active" id="tabActive">👁 Xem tab</button>
+                    <button class="opt-btn" data-tab="background" id="tabBackground">🔇 Chạy nền</button>
+                </div>
+            </div>
+
+            <!-- Auto Daily Set -->
+            <div class="option-group">
+                <div class="option-label">Daily Set</div>
+                <div class="option-btns">
+                    <button class="opt-btn active" data-daily="on" id="dailyOn">✅ Tự Húp</button>
+                    <button class="opt-btn" data-daily="off" id="dailyOff">❌ Bỏ qua</button>
+                </div>
+            </div>
+
+            <!-- Auto Quest -->
+            <div class="option-group">
+                <div class="option-label">Làm Quest</div>
+                <div class="option-btns">
+                    <button class="opt-btn active" data-quest="on" id="questOn">✅ Tự Húp</button>
+                    <button class="opt-btn" data-quest="off" id="questOff">❌ Bỏ qua</button>
+                </div>
+            </div>
+
+            <!-- Visual Search -->
+            <div class="option-group">
+                <div class="option-label">Visual Search</div>
+                <div class="option-btns">
+                    <button class="opt-btn active" data-visual="on" id="visualOn">✅ Tự Húp</button>
+                    <button class="opt-btn" data-visual="off" id="visualOff">❌ Bỏ qua</button>
+                </div>
+            </div>
+
+            <!-- Check-In -->
+            <div class="option-group">
+                <div class="option-label">Check-In</div>
+                <div class="option-btns">
+                    <button class="opt-btn active" data-checkin="on" id="checkInOn">✅ Tự Húp</button>
+                    <button class="opt-btn" data-checkin="off" id="checkInOff">❌ Bỏ qua</button>
+                </div>
+            </div>
+
+            <!-- Read to Earn -->
+            <div class="option-group">
+                <div class="option-label">Đọc báo</div>
+                <div class="option-btns">
+                    <button class="opt-btn active" data-readnews="on" id="readNewsOn">✅ Tự Húp</button>
+                    <button class="opt-btn" data-readnews="off" id="readNewsOff">❌ Bỏ qua</button>
+                </div>
+            </div>
+
+            <!-- Click Result -->
+            <div class="option-group">
+                <div class="option-label">Click kết quả</div>
+                <div class="option-btns">
+                    <button class="opt-btn" data-clickresult="on" id="clickResultOn">Bật</button>
+                    <button class="opt-btn active" data-clickresult="off" id="clickResultOff">Tắt</button>
+                </div>
+            </div>
+
+            <!-- Click Result Rate -->
+            <div class="setting-item ratio-item hidden" id="clickRateItem">
+                <div class="setting-info">
+                    <label class="setting-label">Tỉ lệ click (%)</label>
+                    <span class="setting-desc">Xác suất click vào kết quả tìm kiếm</span>
+                </div>
+                <div class="setting-control">
+                    <button class="btn-adjust" id="clickRateDown">−</button>
+                    <input type="number" id="clickResultRate" class="setting-input" value="30" min="0" max="100">
+                    <button class="btn-adjust" id="clickRateUp">+</button>
+                </div>
+            </div>
+
+            <!-- Auto Farm Mode -->
+            <div class="option-group">
+                <div class="option-label">Farm Mode</div>
+                <div class="option-btns">
+                    <button class="opt-btn" data-farm="on" id="farmOn">Chế Độ Auto</button>
+                    <button class="opt-btn active" data-farm="off" id="farmOff">Thường</button>
+                </div>
+            </div>
+
+            <!-- Smart Mode -->
+            <div class="option-group">
+                <div class="option-label">
+                    Smart Mode
+                    <span style="font-size: 10px; color: #6b7280; margin-left: 3px;" id="smartModeAge"></span>
+                </div>
+                <div class="option-btns">
+                    <button class="opt-btn" data-smart="on" id="smartModeOn">🛡️ Bật</button>
+                    <button class="opt-btn active" data-smart="off" id="smartModeOff">Tắt</button>
+                </div>
+            </div>
+
+            <!-- Language -->
+            <div class="option-group">
+                <div class="option-label">Ngôn ngữ</div>
+                <div class="option-btns">
+                    <button class="opt-btn" data-lang="en" id="langEn">🇬🇧 EN</button>
+                    <button class="opt-btn" data-lang="vi" id="langVi">🇻🇳 VN</button>
+                    <button class="opt-btn active" data-lang="both" id="langBoth">🌐 Cả hai</button>
+                    <button class="opt-btn" data-lang="custom" id="langCustom">📊 Tỉ lệ</button>
+                </div>
+            </div>
+
+            <!-- Custom Ratio -->
+            <div class="setting-item ratio-item hidden" id="ratioItem">
+                <div class="setting-info">
+                    <label class="setting-label">📊 Tỉ lệ VN : EN</label>
+                    <span class="setting-desc">Ví dụ 7:3 = 70% VN, 30% EN</span>
+                </div>
+                <div class="setting-control range-control">
+                    <span style="font-size: 12px; color: #888;">🇻🇳</span>
+                    <input type="number" id="viRatio" class="setting-input range-input" value="7" min="1" max="20">
+                    <span class="range-separator">:</span>
+                    <input type="number" id="enRatio" class="setting-input range-input" value="3" min="1" max="20">
+                    <span style="font-size: 12px; color: #888;">🇬🇧</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Stats & Utility Section -->
+        <div class="stats-section">
+            <div class="stat-card">
+                <div class="stat-icon blue">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                        <path
+                            d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"
+                            fill="currentColor" />
+                    </svg>
+                </div>
+                <div class="stat-info">
+                    <span class="stat-value" id="usedKeywords">0</span>
+                    <span class="stat-label">Từ khóa đã dùng</span>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon green">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                        <path
+                            d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9h-4v4h-2v-4H9V9h4V5h2v4h4v2z"
+                            fill="currentColor" />
+                    </svg>
+                </div>
+                <div class="stat-info">
+                    <span class="stat-value" id="totalKeywords">0</span>
+                    <span class="stat-label">Tổng từ khóa</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="action-section">
+            <div style="display: flex; gap: 8px;">
+                <button class="btn-secondary" id="resetBtn" style="flex: 1;">
+                    <span>↻ Khôi phục từ khóa</span>
+                </button>
+                <button class="btn-secondary" id="clearCacheBtn"
+                    style="flex: 1; border-color: rgba(245, 158, 11, 0.45); color: #fbbf24;">
+                    <span>🧹 Dọn rác Cache</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <div class="footer">
+            <span>Bing Auto Search <span id="appVersion"></span></span>
+            <span>•</span>
+            <span id="keywordPoolInfo">Kho: đang tải...</span>
+        </div>
+    </div>
+
+    <script src="popup.js"></script>
+</body>
+
+</html>

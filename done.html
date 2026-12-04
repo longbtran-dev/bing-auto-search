@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bing Auto Search — Hoàn tất</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --item: #0f172a;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --success: #10b981;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .card {
+      width: 100%;
+      max-width: 520px;
+      background-color: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 24px;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .check-badge {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      background-color: rgba(16, 185, 129, 0.15);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: var(--success);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.35rem;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .header-info h1 {
+      font-size: 1.2rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .time-range {
+      margin-top: 4px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      margin-top: 18px;
+    }
+
+    .stat {
+      background-color: var(--item);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+
+    .stat-label {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .stat-value {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 20px;
+    }
+
+    .btn {
+      flex: 1;
+      height: 40px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      text-decoration: none;
+      font: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-primary {
+      background-color: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background-color: var(--accent-hover);
+    }
+
+    .btn-secondary {
+      background-color: var(--item);
+      color: var(--text);
+    }
+
+    .btn-secondary:hover {
+      background-color: #263349;
+    }
+
+    .feature-status-box {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background-color: var(--item);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .feature-status-box.success {
+      background-color: rgba(16, 185, 129, 0.12);
+      border-color: rgba(16, 185, 129, 0.35);
+    }
+
+    .feature-status-box.warning {
+      background-color: rgba(245, 158, 11, 0.12);
+      border-color: rgba(245, 158, 11, 0.4);
+    }
+
+    .feature-status-box.error {
+      background-color: rgba(239, 68, 68, 0.12);
+      border-color: rgba(239, 68, 68, 0.4);
+    }
+
+    .feature-status-main {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .feature-status-icon {
+      font-size: 1.35rem;
+      flex-shrink: 0;
+    }
+
+    .feature-status-title {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .feature-status-desc {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 2px;
+      line-height: 1.35;
+    }
+
+    .btn-warning-action {
+      background-color: #f59e0b;
+      color: #0f172a;
+      font-weight: 700;
+      padding: 7px 14px;
+      border-radius: 6px;
+      border: none;
+      cursor: pointer;
+      font-size: 0.85rem;
+      flex-shrink: 0;
+      white-space: nowrap;
+      transition: opacity 0.2s;
+    }
+
+    .btn-warning-action:hover {
+      opacity: 0.9;
+    }
+
+    .btn-warning-action:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .footer {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      text-align: center;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    @media (max-width: 460px) {
+      .stats {
+        grid-template-columns: 1fr;
+      }
+
+      .actions {
+        flex-direction: column;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <main class="card">
+    <header class="header">
+      <div class="check-badge">✓</div>
+      <div class="header-info">
+        <h1>Hoàn thành phiên tìm kiếm</h1>
+        <div class="time-range">
+          Bắt đầu: <span id="startedAt">--:--:--</span> • Kết thúc: <span id="completedAt">--:--:--</span>
+        </div>
+      </div>
+    </header>
+
+    <section class="stats">
+      <div class="stat">
+        <div class="stat-label">Lượt tìm kiếm</div>
+        <div class="stat-value" id="totalSearches">0</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Chế độ</div>
+        <div class="stat-value" id="mode">PC</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Thời gian chạy</div>
+        <div class="stat-value" id="duration">0s</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Tốc độ trung bình</div>
+        <div class="stat-value" id="avgSpeed">--</div>
+      </div>
+    </section>
+
+    <section id="vsStatusBox" class="feature-status-box" style="display: none;">
+      <div class="feature-status-main">
+        <span class="feature-status-icon" id="vsIcon">📷</span>
+        <div class="feature-status-info">
+          <div class="feature-status-title" id="vsTitle">Visual Search (Tìm kiếm bằng ảnh)</div>
+          <div class="feature-status-desc" id="vsDesc">Đang kiểm tra tiến độ streak...</div>
+        </div>
+      </div>
+      <button id="vsRetryBtn" class="btn-warning-action" style="display: none;">🔄 Chạy lại ngay</button>
+    </section>
+
+    <div class="actions">
+      <a href="https://rewards.bing.com/" target="_blank" rel="noreferrer" class="btn btn-primary">Mở Microsoft Rewards</a>
+      <button class="btn btn-secondary" id="closeBtn">Đóng tab</button>
+    </div>
+
+    <footer class="footer">
+      Bing Auto Search • <span id="footerVersion">v2.1.0</span>
+    </footer>
+  </main>
+
+  <script src="done.js"></script>
+</body>
+
+</html>

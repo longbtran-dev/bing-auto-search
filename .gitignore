@@ -1,0 +1,8 @@
+# Internal local notes
+PHAN_TICH_KY_THUAT.md
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
