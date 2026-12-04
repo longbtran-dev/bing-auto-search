@@ -101,12 +101,28 @@
                     <div class="task-status" id="st-quest">Sẵn sàng</div>
                 </button>
 
+                <button class="task-btn state-idle" id="btnExploreBing" data-task-key="explore">
+                    <div class="task-btn-top">
+                        <span class="task-emoji">🧭</span>
+                        <span class="task-name">Explore Bing</span>
+                    </div>
+                    <div class="task-status" id="st-explore">Sẵn sàng</div>
+                </button>
+
                 <button class="task-btn state-idle" id="btnVisualSearch" data-task-key="visualsearch">
                     <div class="task-btn-top">
                         <span class="task-emoji">📷</span>
                         <span class="task-name">Visual Search</span>
                     </div>
                     <div class="task-status" id="st-visualsearch">Sẵn sàng</div>
+                </button>
+
+                <button class="task-btn state-idle" id="btnStreakPerk" data-task-key="streakperk">
+                    <div class="task-btn-top">
+                        <span class="task-emoji">🛡️</span>
+                        <span class="task-name">Streak & Perk</span>
+                    </div>
+                    <div class="task-status" id="st-streakperk">Sẵn sàng</div>
                 </button>
 
                 <button class="task-btn state-idle" id="btnClaimPoints" data-task-key="claim">
@@ -277,6 +293,24 @@
                 <div class="option-btns">
                     <button class="opt-btn active" data-quest="on" id="questOn">✅ Tự Húp</button>
                     <button class="opt-btn" data-quest="off" id="questOff">❌ Bỏ qua</button>
+                </div>
+            </div>
+
+            <!-- Auto Explore on Bing -->
+            <div class="option-group">
+                <div class="option-label">Explore Bing</div>
+                <div class="option-btns">
+                    <button class="opt-btn active" data-explore="on" id="exploreOn">✅ Tự Húp</button>
+                    <button class="opt-btn" data-explore="off" id="exploreOff">❌ Bỏ qua</button>
+                </div>
+            </div>
+
+            <!-- Auto Streak Protection & Perk -->
+            <div class="option-group">
+                <div class="option-label">Streak & Perk</div>
+                <div class="option-btns">
+                    <button class="opt-btn active" data-streakperk="on" id="streakPerkOn">✅ Tự Bật</button>
+                    <button class="opt-btn" data-streakperk="off" id="streakPerkOff">❌ Bỏ qua</button>
                 </div>
             </div>
 

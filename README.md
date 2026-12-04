@@ -1,29 +1,45 @@
-# ⚡ Bing Auto Search — Tự động làm nhiệm vụ Microsoft Rewards (v2.3.0)
+# ⚡ Bing Auto Search — Tự động làm nhiệm vụ Microsoft Rewards (v2.4.0)
 
-Tiện ích mở rộng (**Manifest V3**) dành cho **Microsoft Edge** và **Google Chrome** giúp tự động hoàn thành trọn bộ nhiệm vụ kiếm điểm **Microsoft Rewards** hằng ngày: từ tìm kiếm PC/Mobile giả lập thao tác thật, Daily Set, Quest, Check-In, Đọc báo (Read to Earn), Visual Search cho đến tự nhận điểm thưởng chờ (*Ready to claim*).
+Tiện ích mở rộng (**Manifest V3**) dành cho **Microsoft Edge** và **Google Chrome** giúp tự động hoàn thành trọn bộ nhiệm vụ kiếm điểm **Microsoft Rewards** hằng ngày: từ tìm kiếm PC/Mobile giả lập thao tác thật, Daily Set, Quest, **Explore on Bing**, **Check-In chuẩn App iOS (`SAIOS`) + nhận thẻ thưởng App (`Sapphire`)**, **Đọc báo đúng quota còn thiếu (`SAAndroid`)**, **Visual Search siêu tốc qua `/images/kblob` (`bcid` thật)**, **tự bật Bảo vệ Streak & kích hoạt Perk x2 Search**, cho đến tự nhận điểm thưởng chờ (*Ready to claim*).
 
 ---
 
 ## 📥 Tải về nhanh (File `.zip` cài đặt ngay)
 
-👉 **[Bấm vào đây để tải `Bing-Auto-Search-v2.3.0.zip` (Bản mới nhất)](https://github.com/longbtran-dev/bing-auto-search/releases/latest/download/Bing-Auto-Search-v2.3.0.zip)**
+👉 **[Bấm vào đây để tải `Bing-Auto-Search-v2.4.0.zip` (Bản mới nhất)](https://github.com/longbtran-dev/bing-auto-search/releases/latest/download/Bing-Auto-Search-v2.4.0.zip)**
 
-*(Hoặc bạn cũng có thể bấm trực tiếp vào tệp [`Bing-Auto-Search-v2.3.0.zip`](./Bing-Auto-Search-v2.3.0.zip) ngay trong danh sách file của repo rồi chọn **Download raw file**).*
+*(Hoặc bạn cũng có thể bấm trực tiếp vào tệp [`Bing-Auto-Search-v2.4.0.zip`](./Bing-Auto-Search-v2.4.0.zip) ngay trong danh sách file của repo rồi chọn **Download raw file**).*
+
+---
+
+## 🆕 Điểm mới trong bản `v2.4.0`
+1. **Check-In chuẩn kênh `SAIOS` + Quét thẻ thưởng ẩn trên App (`Sapphire`) + Đọc báo thông minh (`SAAndroid`)**:
+   - Chuyển sang giao thức `SAIOS` (`type: 103`, `BingSapphire/startapp`), kiểm tra trước `last_updated` trong ngày để không gửi POST thừa, đồng thời quét thêm các thẻ thưởng ẩn `sapphire` trên mobile.
+   - Đọc báo (*Read to Earn*) tự kiểm tra chính xác `pointprogress / pointmax` (`0~30đ`): nếu đã đủ `30/30đ` sẽ bỏ qua ngay trong `<0.5s`, nếu đọc dở chỉ đọc đúng số bài còn thiếu.
+2. **Visual Search thế hệ mới qua `/images/kblob` (`bcid` thật) + Kích hoạt Streak (`activityType = 714`)**:
+   - Tự kích hoạt `visualsearch_streak_activation_v2` trên `/earn` qua Next.js Server Action (`714`).
+   - Tự lấy ảnh nền Bing mới mỗi ngày, gửi lên `/images/kblob` để sinh mã `bcid` thật và báo cáo trực tiếp qua `/rewardsapp/reportActivity` không cần nhập link/file ảnh thủ công (vẫn giữ chế độ mở tab trình duyệt làm dự phòng).
+3. **Hoàn thành trọn vẹn thẻ `"Explore on Bing"` (`SearchOnBing`)**:
+   - Tự động kích hoạt thẻ trên `/earn` rồi tìm kiếm tối đa 3 từ khóa khớp đúng chủ đề (từ bộ 48 chủ đề tích hợp sẵn trong `explore_queries.js` kèm tham số `&cg=`) thay vì chỉ mở link thẻ.
+4. **Tự động bật `Streak Protection` & kích hoạt `Perk nhân đôi điểm Search (2x)`**:
+   - Trước mỗi phiên chạy, tự kiểm tra nếu **Bảo vệ Streak** đang bị tắt (mà vẫn còn ngày bảo vệ `> 0`) sẽ tự gạt bật lại `[true]`, đồng thời tự kích hoạt sự kiện **2x Search Points** nếu tài khoản được tặng.
 
 ---
 
 ## ✨ Tính năng nổi bật
 
 ### 1. Chạy Full Combo hoặc Chạy lẻ 1-Click từng tính năng
-Ngay khi mở Popup tiện ích, toàn bộ các tính năng được tách thành **8 nút chạy lẻ độc lập (1-Click)** kèm trạng thái trực tiếp (`✅ Đã xong`, `⏳ Đang chạy`, `❌ Lỗi`). Nếu có mục nào bị lỗi mạng hoặc sót điểm, chỉ cần **1 click** vào đúng mục đó để chạy lại mà không phải chạy lại từ đầu:
+Ngay khi mở Popup tiện ích, toàn bộ các tính năng được tách thành **10 nút chạy lẻ độc lập (1-Click)** kèm trạng thái trực tiếp (`✅ Đã xong`, `⏳ Đang chạy`, `❌ Lỗi`). Nếu có mục nào bị lỗi mạng hoặc sót điểm, chỉ cần **1 click** vào đúng mục đó để chạy lại mà không phải chạy lại từ đầu:
 
 | Nút 1-Click | Chức năng chi tiết |
 | :--- | :--- |
-| **📅 Check-In** | Tự lấy OAuth Token và điểm danh hằng ngày trên hệ thống Microsoft Rewards Mobile API. |
-| **📰 Đọc báo** | Tự động đọc tối đa **10 bài báo/ngày (+30 điểm)** qua API *Read to Earn*, hiển thị trực tiếp tiến độ từng bài. |
+| **📅 Check-In** | Tự lấy OAuth Token, điểm danh hằng ngày chuẩn kênh `SAIOS` (`type: 103`) và nhận thêm các thẻ thưởng App (`sapphire`). |
+| **📰 Đọc báo** | Kiểm tra tiến độ `pointprogress/pointmax` (`30đ`) trên kênh `SAAndroid` và tự động đọc đúng số bài báo còn thiếu. |
 | **🎁 Daily Set** | Tự động quét và hoàn thành toàn bộ thẻ **Daily Set** & **More Activities** trong ngày, tự đóng các tab phụ sau khi nhận điểm. |
 | **🎯 Làm Quest** | Quét trang `/earn`, tự động bấm tuần tự vào các mốc nhiệm vụ **Quest / Punchcard** đã mở khóa (`1/5 → 2/5 → ...`) và bỏ qua các mốc đang khóa. |
-| **📷 Visual Search** | Tự động tìm kiếm bằng hình ảnh trên Bing để hoàn thành chuỗi **Visual Search Streak** (+5 điểm/ngày & thưởng mốc 7 ngày), tự kiểm tra điểm trên trang Earn. |
+| **🧭 Explore Bing** | Kích hoạt thẻ **Explore on Bing** và tự tìm kiếm từ khóa khớp đúng chủ đề (48 chủ đề) kèm tham số `cg` cho đến khi nhận điểm. |
+| **📷 Visual Search** | Sinh `bcid` thật từ ảnh nền Bing qua `/images/kblob` + báo cáo `/rewardsapp/reportActivity` để hoàn thành **Visual Search Streak** (+5đ/ngày & mốc 7 ngày). |
+| **🛡️ Streak & Perk** | Tự động bật **Bảo vệ chuỗi ngày (Streak Protection)** nếu đang tắt và kích hoạt **Perk x2 điểm Search** nếu có. |
 | **💰 Claim Điểm** | Tự động kiểm tra mục **Ready to claim** trên Dashboard và nhận điểm thưởng chờ. |
 | **💻 Search PC** | Chạy riêng phần tìm kiếm máy tính (tự tính số lượt còn thiếu nếu trong ngày đã tìm kiếm dở). |
 | **📱 Search Mobile** | Tự động giả lập cấu hình phần cứng & trình duyệt iPhone Safari để chạy riêng phần tìm kiếm điện thoại. |
@@ -38,8 +54,8 @@ Ngay khi mở Popup tiện ích, toàn bộ các tính năng được tách thà
 ## 🛠️ Hướng dẫn cài đặt (Chỉ mất 1 phút)
 
 ### Bước 1: Tải và giải nén
-1. Tải tệp **[`Bing-Auto-Search-v2.3.0.zip`](https://github.com/longbtran-dev/bing-auto-search/releases/latest/download/Bing-Auto-Search-v2.3.0.zip)** về máy tính.
-2. Nhấp chuột phải vào file `.zip` vừa tải → chọn **Extract All...** (*Giải nén tất cả*) hoặc **Extract to Bing-Auto-Search-v2.3.0\** ra một thư mục cố định trên máy (không xóa thư mục này sau khi cài).
+1. Tải tệp **[`Bing-Auto-Search-v2.4.0.zip`](https://github.com/longbtran-dev/bing-auto-search/releases/latest/download/Bing-Auto-Search-v2.4.0.zip)** về máy tính.
+2. Nhấp chuột phải vào file `.zip` vừa tải → chọn **Extract All...** (*Giải nén tất cả*) hoặc **Extract to Bing-Auto-Search-v2.4.0\** ra một thư mục cố định trên máy (không xóa thư mục này sau khi cài).
 
 ---
 
@@ -75,7 +91,7 @@ Ngay khi mở Popup tiện ích, toàn bộ các tính năng được tách thà
    - Mở Popup tiện ích lên, tiện ích sẽ tự động quét nhanh tiến độ hiện tại trên Microsoft Rewards (số điểm Search PC/Mobile đã đạt, thẻ Daily Set còn lại, trạng thái Visual Search, điểm chờ Claim). Bạn có thể bấm nút **`↻ Kiểm tra`** bất cứ lúc nào để làm mới.
 3. **Cách 1 — Chạy tự động toàn bộ (Full Combo)**:
    - Chọn các mục bạn muốn chạy tự động ở phần **Tùy chọn (Khi bấm Chạy tất cả)** bên dưới.
-   - Bấm nút lớn **`▶ Chạy tất cả (Theo tùy chọn)`**. Tiện ích sẽ lần lượt thực hiện: *Daily Set → Làm Quest → Visual Search → Check-In → Đọc báo → Tìm kiếm PC → Tìm kiếm Mobile → Claim điểm*.
+   - Bấm nút lớn **`▶ Chạy tất cả (Theo tùy chọn)`**. Tiện ích sẽ lần lượt thực hiện: *Bảo vệ Streak & Perk x2 → Daily Set → Làm Quest → Explore on Bing → Visual Search → Check-In (`SAIOS` + thẻ App) → Đọc báo (`SAAndroid`) → Tìm kiếm PC → Tìm kiếm Mobile → Claim điểm*.
 4. **Cách 2 — Chạy lẻ 1-Click hoặc Chạy lại mục bị lỗi**:
    - Nếu sau khi chạy xong có mục nào báo viền đỏ (`❌`) hoặc vàng (`⚠️`), hoặc bạn chỉ muốn làm riêng 1 nhiệm vụ cụ thể (ví dụ chỉ muốn **Đọc báo** hoặc chỉ **Search Mobile**), hãy bấm trực tiếp vào ô tương ứng trong lưới **⚡ Chạy lẻ từng tính năng (1-Click)**.
    - Trong lúc bất kỳ tác vụ nào đang chạy, bạn đều có thể bấm nút màu đỏ **`⏹ Dừng...`** để ngắt ngay lập tức.

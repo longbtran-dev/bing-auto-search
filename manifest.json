@@ -1,8 +1,8 @@
 {
     "manifest_version": 3,
     "name": "Bing Auto Search",
-    "version": "2.3.0",
-    "description": "Tự động tìm kiếm & làm nhiệm vụ Microsoft Rewards (Daily Set, Quest, Check-In, Đọc báo, Visual Search)",
+    "version": "2.4.0",
+    "description": "Tự động tìm kiếm & làm nhiệm vụ Microsoft Rewards (Daily Set, Quest, Explore on Bing, Check-In SAIOS, Đọc báo, Visual Search kblob, Bảo vệ Streak & Perk x2)",
     "permissions": [
         "tabs",
         "storage",

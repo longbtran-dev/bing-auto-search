@@ -5,6 +5,7 @@ self.addEventListener("unhandledrejection", item => {
 });
 importScripts("crypto-js.min.js");
 importScripts("keywords.js");
+importScripts("explore_queries.js");
 let keepAliveInterval = null;
 function startKeepAlive() {
   if (keepAliveInterval) {
@@ -385,6 +386,7 @@ const MOBILE_PROFILES = [{
 }];
 const MOBILE_UA_RULE_ID = 1;
 const CHECKIN_UA_RULE_ID = 2;
+const BING_HEADERS_RULE_ID = 3;
 let searchState = {
   isRunning: false,
   standaloneTask: null,
@@ -408,7 +410,9 @@ let searchState = {
     readtoearn: { state: "idle", text: "Sẵn sàng" },
     dailyset: { state: "idle", text: "Sẵn sàng" },
     quest: { state: "idle", text: "Sẵn sàng" },
+    explore: { state: "idle", text: "Sẵn sàng" },
     visualsearch: { state: "idle", text: "Sẵn sàng" },
+    streakperk: { state: "idle", text: "Sẵn sàng" },
     claim: { state: "idle", text: "Sẵn sàng" },
     searchpc: { state: "idle", text: "Sẵn sàng" },
     searchmobile: { state: "idle", text: "Sẵn sàng" }
@@ -431,7 +435,9 @@ let searchState = {
     farmMode: false,
     autoDailySet: true,
     autoQuest: true,
+    autoExploreBing: true,
     autoVisualSearch: true,
+    autoStreakPerk: true,
     visualSearchMode: "url",
     visualSearchUrl: "",
     visualSearchFileData: "",
@@ -457,7 +463,9 @@ function createDefaultTaskStatuses() {
     readtoearn: { state: "idle", text: "Sẵn sàng" },
     dailyset: { state: "idle", text: "Sẵn sàng" },
     quest: { state: "idle", text: "Sẵn sàng" },
+    explore: { state: "idle", text: "Sẵn sàng" },
     visualsearch: { state: "idle", text: "Sẵn sàng" },
+    streakperk: { state: "idle", text: "Sẵn sàng" },
     claim: { state: "idle", text: "Sẵn sàng" },
     searchpc: { state: "idle", text: "Sẵn sàng" },
     searchmobile: { state: "idle", text: "Sẵn sàng" }
@@ -631,6 +639,8 @@ async function saveSettings() {
       enRatio: searchState.settings.enRatio,
       enableCheckIn: searchState.settings.enableCheckIn,
       enableReadToEarn: searchState.settings.enableReadToEarn,
+      autoExploreBing: searchState.settings.autoExploreBing,
+      autoStreakPerk: searchState.settings.autoStreakPerk,
       smartMode: searchState.settings.smartMode,
       smartModeThresholdDays: searchState.settings.smartModeThresholdDays
     };
@@ -1894,7 +1904,7 @@ async function reportStatusToFarmTool(accountStatus) {
     console.warn("[BingAutoSearch] ⚠️ Không gửi được báo cáo trạng thái '" + accountStatus + "' (3 lần thất bại)");
   }
 }
-function extractJsonFromStrAt(str, startIdx) {
+function extractJsonWithEndAt(str, startIdx) {
   if (!str || startIdx < 0 || startIdx >= str.length) {
     return null;
   }
@@ -1933,7 +1943,11 @@ function extractJsonFromStrAt(str, startIdx) {
         depth--;
         if (depth === 0) {
           try {
-            return JSON.parse(str.slice(start, i + 1));
+            return {
+              value: JSON.parse(str.slice(start, i + 1)),
+              start,
+              end: i + 1
+            };
           } catch (err) {
             return null;
           }
@@ -1942,6 +1956,47 @@ function extractJsonFromStrAt(str, startIdx) {
     }
   }
   return null;
+}
+function extractJsonFromStrAt(str, startIdx) {
+  const res = extractJsonWithEndAt(str, startIdx);
+  return res ? res.value : null;
+}
+function extractAllJsonObjectsContaining(str, needle, maxLookback = 2600) {
+  const results = [];
+  if (!str || !needle) {
+    return results;
+  }
+  const seenRanges = new Set();
+  let searchFrom = 0;
+  while (searchFrom < str.length) {
+    const idx = str.indexOf(needle, searchFrom);
+    if (idx === -1) {
+      break;
+    }
+    searchFrom = idx + needle.length;
+    const minPos = Math.max(0, idx - maxLookback);
+    for (let b = idx; b >= minPos; b--) {
+      if (str[b] !== "{") {
+        continue;
+      }
+      const parsed = extractJsonWithEndAt(str, b);
+      if (
+        parsed &&
+        parsed.end >= idx + needle.length &&
+        parsed.value &&
+        typeof parsed.value === "object" &&
+        !Array.isArray(parsed.value)
+      ) {
+        const rangeKey = parsed.start + ":" + parsed.end;
+        if (!seenRanges.has(rangeKey)) {
+          seenRanges.add(rangeKey);
+          results.push(parsed.value);
+        }
+        break;
+      }
+    }
+  }
+  return results;
 }
 function extractJsonAfterKey(str, key) {
   if (!str || !key) {
@@ -2518,6 +2573,28 @@ async function startSearch(runOptions = {}) {
   startKeepAlive();
   broadcastStatus();
 
+  if (!isSearchOnly && searchState.settings.autoStreakPerk !== false) {
+    try {
+      searchState.currentPhase = "streakperk";
+      searchState.lastStatusText = "🛡️ Đang kiểm tra Bảo vệ Streak & Perk x2 Search...";
+      setTaskStatus("streakperk", "running", "⏳ Đang kiểm tra...");
+      const spRes = await doStreakProtectionAndPerkTask();
+      if (!searchState.isRunning || searchState.abortSignal) {
+        setTaskStatus("streakperk", "idle", "⏹ Đã dừng");
+        stopSearch();
+        return;
+      }
+      if (spRes?.status === "OK") {
+        setTaskStatus("streakperk", spRes.stateBadge || "done", spRes.summaryText || "✅ Đã kiểm tra");
+      } else {
+        setTaskStatus("streakperk", "error", "❌ Lỗi kiểm tra");
+      }
+    } catch (spErr) {
+      console.warn("[BingAutoSearch] ⚠️ StreakProtection/Perk lỗi (không ảnh hưởng search):", spErr.message);
+      setTaskStatus("streakperk", "error", "❌ Lỗi kiểm tra");
+    }
+  }
+
   if (!isSearchOnly && searchState.settings.autoDailySet !== false) {
     console.log("[BingAutoSearch] Bật cày cuốc kết hợp: Chạy Daily Set trước khi tìm kiếm...");
     searchState.currentPhase = "dailyset";
@@ -2588,6 +2665,28 @@ async function startSearch(runOptions = {}) {
     } catch (qErr) {
       console.warn("[BingAutoSearch] ⚠️ Quest lỗi (không ảnh hưởng search):", qErr.message);
       setTaskStatus("quest", "error", "❌ Lỗi Quest");
+    }
+  }
+
+  if (!isSearchOnly && searchState.settings.autoExploreBing !== false) {
+    try {
+      searchState.currentPhase = "explore";
+      searchState.lastStatusText = "🧭 Đang làm Explore on Bing...";
+      setTaskStatus("explore", "running", "⏳ Đang làm Explore...");
+      const exRes = await doExploreOnBingTask({ keepTabOpen: true });
+      if (!searchState.isRunning || searchState.abortSignal) {
+        setTaskStatus("explore", "idle", "⏹ Đã dừng");
+        stopSearch();
+        return;
+      }
+      if (exRes?.status === "OK") {
+        setTaskStatus("explore", "done", exRes.summaryText || "✅ Đã xong");
+      } else {
+        setTaskStatus("explore", "error", "❌ Lỗi Explore");
+      }
+    } catch (exErr) {
+      console.warn("[BingAutoSearch] ⚠️ Explore on Bing lỗi (không ảnh hưởng search):", exErr.message);
+      setTaskStatus("explore", "error", "❌ Lỗi Explore");
     }
   }
 
@@ -2686,7 +2785,7 @@ async function startSearch(runOptions = {}) {
     }
   }
 
-  if (!isSearchOnly && (searchState.settings.autoDailySet !== false || searchState.settings.autoQuest !== false || searchState.settings.enableCheckIn !== false || searchState.settings.enableReadToEarn !== false)) {
+  if (!isSearchOnly && (searchState.settings.autoDailySet !== false || searchState.settings.autoQuest !== false || searchState.settings.autoExploreBing !== false || searchState.settings.enableCheckIn !== false || searchState.settings.enableReadToEarn !== false)) {
     try {
       console.log("[BingAutoSearch] 🔄 Re-check quota (phát hiện level-up sau Daily Set/Check-In/Đọc báo)...");
       const earnBreakdown = await scrapeEarnBreakdown(null);
@@ -2816,32 +2915,409 @@ async function startSearch(runOptions = {}) {
   broadcastStatus();
   performSearch();
 }
-let _cachedClaimAllPointsActionId = null;
+const STREAK_PROTECTION_ACTION_NAMES = [
+  "reportSetStreakProtection",
+  "setStreakProtection",
+  "updateStreakProtection",
+  "reportEnableStreakProtection",
+  "reportToggleStreakProtection",
+  "reportStreakProtection"
+];
+
+let _rewardsActionCache = {
+  buildId: "",
+  actions: {},
+  scannedChunks: new Set()
+};
+
+function extractRewardsDplId(html) {
+  if (!html) {
+    return "";
+  }
+  const m = html.match(/data-dpl-id="([^"]+)"/) || html.match(/\?dpl=([^"&'\\]+)/);
+  return m ? m[1] : "";
+}
+
+function extractRewardsBuildId(html) {
+  if (!html) {
+    return "";
+  }
+  const bm = html.match(/\/_next\/static\/([^/"'\\]+)\/_buildManifest\.js/);
+  if (bm && bm[1]) {
+    return bm[1];
+  }
+  return extractRewardsDplId(html);
+}
+
+function parseServerReferencesFromChunk(jsText, outMap) {
+  if (!jsText || !outMap) {
+    return;
+  }
+  const ignoredNames = new Set([
+    "callServer",
+    "findSourceMapURL",
+    "encodeFormAction",
+    "default"
+  ]);
+  const patterns = [
+    /createServerReference\s*\)?\s*\(\s*"([a-f0-9]{40,64})"([\s\S]{0,800}?)\)/g,
+    /registerServerReference\s*\)?\s*\([^,]+,\s*"([a-f0-9]{40,64})"([\s\S]{0,800}?)\)/g
+  ];
+  for (const pat of patterns) {
+    let m;
+    while ((m = pat.exec(jsText)) !== null) {
+      const actionId = m[1];
+      const tail = m[2] || "";
+      const strLiterals = [...tail.matchAll(/"([A-Za-z_$][\w$]*)"/g)]
+        .map(sm => sm[1])
+        .filter(name => name && !ignoredNames.has(name));
+      if (strLiterals.length > 0) {
+        const exportName = strLiterals[strLiterals.length - 1];
+        if (!outMap[exportName]) {
+          outMap[exportName] = actionId;
+        }
+      }
+    }
+  }
+}
+
+async function discoverRewardsActionIds(htmlList = [], requiredNames = [], requireAny = false) {
+  const htmls = Array.isArray(htmlList) ? htmlList.filter(Boolean) : [htmlList].filter(Boolean);
+  for (const h of htmls) {
+    const bid = extractRewardsBuildId(h);
+    if (bid && _rewardsActionCache.buildId && _rewardsActionCache.buildId !== bid) {
+      _rewardsActionCache = {
+        buildId: bid,
+        actions: {},
+        scannedChunks: new Set()
+      };
+      break;
+    } else if (bid && !_rewardsActionCache.buildId) {
+      _rewardsActionCache.buildId = bid;
+      break;
+    }
+  }
+
+  const isSatisfied = () => {
+    if (!requiredNames || requiredNames.length === 0) {
+      return false;
+    }
+    if (requireAny) {
+      return requiredNames.some(n => Boolean(_rewardsActionCache.actions[n]));
+    }
+    return requiredNames.every(n => Boolean(_rewardsActionCache.actions[n]));
+  };
+
+  if (isSatisfied()) {
+    return _rewardsActionCache.actions;
+  }
+
+  const chunkPaths = [];
+  const seenPaths = new Set();
+  for (const rawHtml of htmls) {
+    const normalized = rawHtml.replace(/\\\//g, "/");
+    const chunkRegex = /(\/_next\/static\/chunks\/[A-Za-z0-9_.\-/]+\.js(?:\?dpl=[A-Za-z0-9_.-]+)?)/g;
+    let cm;
+    while ((cm = chunkRegex.exec(normalized)) !== null) {
+      const p = cm[1];
+      if (!seenPaths.has(p)) {
+        seenPaths.add(p);
+        chunkPaths.push(p);
+      }
+    }
+  }
+
+  for (const src of chunkPaths) {
+    if (searchState.abortSignal) {
+      break;
+    }
+    if (_rewardsActionCache.scannedChunks.has(src)) {
+      continue;
+    }
+    _rewardsActionCache.scannedChunks.add(src);
+    try {
+      const res = await fetch("https://rewards.bing.com" + src, {
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!res.ok) {
+        continue;
+      }
+      const jsText = await res.text();
+      parseServerReferencesFromChunk(jsText, _rewardsActionCache.actions);
+      if (isSatisfied()) {
+        break;
+      }
+    } catch (err) {}
+  }
+
+  return _rewardsActionCache.actions;
+}
+
+async function getRewardsActionId(htmlList, actionNameOrList, fallbackId = "") {
+  const names = Array.isArray(actionNameOrList) ? actionNameOrList : [actionNameOrList];
+  const map = await discoverRewardsActionIds(htmlList, names, true);
+  for (const name of names) {
+    if (map[name]) {
+      return map[name];
+    }
+  }
+  return fallbackId;
+}
+
+function buildRewardsRouterStateTree(segment = "earn") {
+  return encodeURIComponent(JSON.stringify([
+    "",
+    {
+      children: [
+        "(nav)",
+        {
+          children: [
+            segment,
+            {
+              children: ["__PAGE__", {}, null, null, 0]
+            },
+            null,
+            null,
+            0
+          ]
+        },
+        null,
+        null,
+        0
+      ]
+    },
+    null,
+    null,
+    16
+  ]));
+}
+
+async function withBingHelperTab(excludeTabId, fn) {
+  let bingHelperTabId = null;
+  let createdHelperTab = false;
+  try {
+    const existingBingTabs = await chrome.tabs.query({
+      url: "*://www.bing.com/*"
+    });
+    const usableBingTab = existingBingTabs.find(
+      t => t.id && t.id !== excludeTabId && t.url && !t.url.includes("rewards.bing.com")
+    );
+    if (usableBingTab) {
+      bingHelperTabId = usableBingTab.id;
+    } else {
+      const helperTab = await chrome.tabs.create({
+        url: "https://www.bing.com/",
+        active: false
+      });
+      bingHelperTabId = helperTab.id;
+      createdHelperTab = true;
+      await waitForTabLoad(bingHelperTabId, 10000).catch(() => {});
+    }
+    return await fn(bingHelperTabId);
+  } finally {
+    if (createdHelperTab && bingHelperTabId) {
+      chrome.tabs.remove(bingHelperTabId).catch(() => {});
+    }
+  }
+}
+
+async function invokeRewardsServerActionViaCdp({
+  bingTabId,
+  routeSegment = "earn",
+  targetUrl = "",
+  routerStateTree = "",
+  dplId = "",
+  actionId,
+  bodyArgs = []
+}) {
+  if (!bingTabId || !actionId) {
+    return false;
+  }
+  const postUrl = targetUrl || ("https://rewards.bing.com/" + routeSegment.replace(/^\/+/, ""));
+  const stateTree = routerStateTree || buildRewardsRouterStateTree(routeSegment);
+  const bodyStr = typeof bodyArgs === "string" ? bodyArgs : JSON.stringify(bodyArgs);
+  const dbgTarget = {
+    tabId: bingTabId
+  };
+  let onDbgEvent = null;
+  let intercepted = false;
+  try {
+    await chrome.debugger.attach(dbgTarget, "1.3");
+    onDbgEvent = async (source, method, params) => {
+      if (source.tabId !== bingTabId) {
+        return;
+      }
+      if (method === "Fetch.requestPaused") {
+        const reqUrl = params.request?.url || "";
+        if (reqUrl.startsWith(postUrl) && params.request?.method === "POST") {
+          intercepted = true;
+          const hdrMap = {
+            ...(params.request.headers || {})
+          };
+          hdrMap["Origin"] = "https://rewards.bing.com";
+          hdrMap["Referer"] = postUrl;
+          hdrMap["Accept"] = "text/x-component";
+          hdrMap["Content-Type"] = "text/plain;charset=UTF-8";
+          hdrMap["Next-Action"] = actionId;
+          hdrMap["Next-Router-State-Tree"] = stateTree;
+          if (dplId) {
+            hdrMap["x-deployment-id"] = dplId;
+          }
+          const headersArr = Object.entries(hdrMap).map(([name, value]) => ({
+            name,
+            value: String(value)
+          }));
+          await chrome.debugger.sendCommand(dbgTarget, "Fetch.continueRequest", {
+            requestId: params.requestId,
+            headers: headersArr
+          }).catch(() => {});
+        } else {
+          await chrome.debugger.sendCommand(dbgTarget, "Fetch.continueRequest", {
+            requestId: params.requestId
+          }).catch(() => {});
+        }
+      }
+    };
+    chrome.debugger.onEvent.addListener(onDbgEvent);
+    await chrome.debugger.sendCommand(dbgTarget, "Fetch.enable", {
+      patterns: [{
+        urlPattern: "*://rewards.bing.com/*",
+        requestStage: "Request"
+      }]
+    });
+
+    await chrome.scripting.executeScript({
+      target: {
+        tabId: bingTabId
+      },
+      func: async (url, body) => {
+        try {
+          await fetch(url, {
+            method: "POST",
+            mode: "no-cors",
+            credentials: "include",
+            headers: {
+              "Content-Type": "text/plain;charset=UTF-8"
+            },
+            body
+          });
+        } catch (err) {}
+      },
+      args: [postUrl, bodyStr]
+    });
+    await delay(1100);
+    return intercepted;
+  } catch (err) {
+    console.warn("[ServerActionCDP] ⚠️ Lỗi gọi action [" + actionId + "]:", err.message);
+    return false;
+  } finally {
+    if (onDbgEvent) {
+      chrome.debugger.onEvent.removeListener(onDbgEvent);
+    }
+    await chrome.debugger.detach(dbgTarget).catch(() => {});
+  }
+}
+
+async function reportBingSerpActivity({
+  query,
+  searchUrl = "",
+  form = "QBLH",
+  bcid = "",
+  cvid = "",
+  cg = ""
+}) {
+  const cleanQuery = String(query || "").trim();
+  let serpUrl = searchUrl ? new URL(searchUrl, "https://www.bing.com").toString() : "";
+  if (!serpUrl) {
+    const sp = new URLSearchParams();
+    sp.set("q", cleanQuery);
+    sp.set("form", form || "QBLH");
+    if (cvid) {
+      sp.set("cvid", cvid);
+    }
+    if (cg) {
+      sp.set("cg", cg);
+    }
+    serpUrl = "https://www.bing.com/search?" + sp.toString();
+  }
+
+  return withBingRequestHeaders(serpUrl, async () => {
+    const serpRes = await fetch(serpUrl, {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!serpRes.ok) {
+      return {
+        ok: false,
+        status: serpRes.status,
+        serpUrl,
+        reason: "serp_http_" + serpRes.status
+      };
+    }
+    const html = await serpRes.text();
+    const igMatch =
+      html.match(/\b["']?IG["']?\s*:\s*["']([A-F0-9]{32})["']/i) ||
+      html.match(/\bIG\s*=\s*["']([A-F0-9]{32})["']/i) ||
+      html.match(/[?&]IG=([A-F0-9]{32})\b/i);
+    if (!igMatch || !igMatch[1]) {
+      return {
+        ok: false,
+        status: serpRes.status,
+        serpUrl,
+        reason: "missing_ig"
+      };
+    }
+    const ig = igMatch[1].toUpperCase();
+    const iidMatch = !bcid && html.match(/data-andoiid=["']?(SERP\.\d+)/i);
+    const iid = bcid ? "SERP.5064" : (iidMatch ? iidMatch[1] : "SERP.5064");
+    const reportParams = new URLSearchParams({
+      IG: ig,
+      IID: iid,
+      q: cleanQuery,
+      FORM: bcid ? (form || "SBIHMP") : (form || "QBLH"),
+      ajaxreq: "1"
+    });
+    if (bcid) {
+      reportParams.set("bcid", bcid);
+    }
+    if (cvid) {
+      reportParams.set("cvid", cvid);
+    }
+    if (cg) {
+      reportParams.set("cg", cg);
+    }
+
+    const repRes = await fetch("https://www.bing.com/rewardsapp/reportActivity?" + reportParams.toString(), {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        "X-Requested-With": "XMLHttpRequest",
+        Accept: "*/*"
+      },
+      body: new URLSearchParams({
+        url: serpUrl,
+        V: "web"
+      }).toString(),
+      signal: AbortSignal.timeout(15000)
+    });
+    return {
+      ok: repRes.ok,
+      status: repRes.status,
+      ig,
+      serpUrl
+    };
+  });
+}
 
 async function getRewardsClaimAllPointsActionId(dashHtml) {
-  if (_cachedClaimAllPointsActionId) {
-    return _cachedClaimAllPointsActionId;
-  }
-  const fallbackId = "00491296f1d668ad46b65342c95cb9d72a62c1fa9d";
-  try {
-    const scriptSrcs = [...(dashHtml || "").matchAll(/src="(\/_next\/static\/chunks\/[^"]+)"/g)].map(m => m[1]);
-    for (const src of scriptSrcs) {
-      try {
-        const res = await fetch("https://rewards.bing.com" + src);
-        if (!res.ok) {
-          continue;
-        }
-        const text = await res.text();
-        const m = text.match(/createServerReference\)\("([0-9a-f]{40,44})"[^)]*"reportClaimAllPoints"\)/);
-        if (m && m[1]) {
-          _cachedClaimAllPointsActionId = m[1];
-          return _cachedClaimAllPointsActionId;
-        }
-      } catch (err) {}
-    }
-  } catch (err) {}
-  _cachedClaimAllPointsActionId = fallbackId;
-  return _cachedClaimAllPointsActionId;
+  return getRewardsActionId(
+    [dashHtml],
+    "reportClaimAllPoints",
+    "00491296f1d668ad46b65342c95cb9d72a62c1fa9d"
+  );
 }
 
 function parseClaimablePointsFromRsc(rscText, flyoutVm = null) {
@@ -3642,42 +4118,78 @@ async function findToastTab() {
   } catch (err) {}
   return null;
 }
-const BING_APP_UA = "Bing/33.1.440416003 (com.microsoft.bing; build:440416003; iOS 18.2) Alamofire/5.11.2";
-async function enableBingAppUA() {
+const SAIOS_CHECKIN_UA = "Mozilla/5.0 (iPad; CPU iPad OS 26_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Mobile/15E148 Safari/605.1.15 BingSapphire/33.4.440603001";
+const SAANDROID_APP_UA = "Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/AP3A.241005.015) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 EdgA/131.0.0.0 BingSapphire/34.5.450113001";
+const BING_APP_UA = SAANDROID_APP_UA;
+
+async function enableBingAppUA(customUa = SAANDROID_APP_UA) {
   try {
-    const optionsObj = {
-      type: "modifyHeaders",
-      requestHeaders: [{
-        header: "User-Agent",
-        operation: "set",
-        value: BING_APP_UA
-      }]
-    };
-    const optionsObj2 = {
-      requestDomains: ["prod.rewardsplatform.microsoft.com"],
-      resourceTypes: ["xmlhttprequest"]
-    };
-    const optionsObj3 = {
+    await chrome.declarativeNetRequest.updateDynamicRules({
       removeRuleIds: [CHECKIN_UA_RULE_ID],
       addRules: [{
         id: CHECKIN_UA_RULE_ID,
         priority: 2,
-        action: optionsObj,
-        condition: optionsObj2
+        action: {
+          type: "modifyHeaders",
+          requestHeaders: [{
+            header: "User-Agent",
+            operation: "set",
+            value: customUa
+          }]
+        },
+        condition: {
+          requestDomains: ["prod.rewardsplatform.microsoft.com"],
+          resourceTypes: ["xmlhttprequest", "other"]
+        }
       }]
-    };
-    await chrome.declarativeNetRequest.updateDynamicRules(optionsObj3);
+    });
   } catch (err) {
     console.warn("[BingAppUA] ⚠️ Không set được UA rule:", err.message);
   }
 }
+
 async function disableBingAppUA() {
   try {
-    const optionsObj = {
+    await chrome.declarativeNetRequest.updateDynamicRules({
       removeRuleIds: [CHECKIN_UA_RULE_ID]
-    };
-    await chrome.declarativeNetRequest.updateDynamicRules(optionsObj);
+    });
   } catch (err) {}
+}
+
+async function withBingRequestHeaders(refererUrl, fn) {
+  try {
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: [BING_HEADERS_RULE_ID],
+      addRules: [{
+        id: BING_HEADERS_RULE_ID,
+        priority: 3,
+        action: {
+          type: "modifyHeaders",
+          requestHeaders: [
+            {
+              header: "Origin",
+              operation: "set",
+              value: "https://www.bing.com"
+            },
+            {
+              header: "Referer",
+              operation: "set",
+              value: refererUrl || "https://www.bing.com/images"
+            }
+          ]
+        },
+        condition: {
+          requestDomains: ["www.bing.com", "bing.com"],
+          resourceTypes: ["xmlhttprequest", "other"]
+        }
+      }]
+    });
+    return await fn();
+  } finally {
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: [BING_HEADERS_RULE_ID]
+    }).catch(() => {});
+  }
 }
 function getDeviceTimezone() {
   const dateObj = new Date().getTimezoneOffset();
@@ -3793,7 +4305,7 @@ async function fetchWithRetry(url, fetchOptions = {}, {
   }
   return null;
 }
-async function postRewardsActivity(accessToken, activityBody, countryCode) {
+async function postRewardsActivity(accessToken, activityBody, countryCode, extraHeaders = {}) {
   const {
     tzOffset,
     tzName
@@ -3802,18 +4314,183 @@ async function postRewardsActivity(accessToken, activityBody, countryCode) {
     method: "POST",
     headers: {
       Authorization: "Bearer " + accessToken,
+      Accept: "*/*",
       "Content-Type": "application/json",
       "X-Rewards-Country": countryCode,
       "X-Rewards-Language": "en",
-      "X-Rewards-ismobile": "true",
+      "X-Rewards-IsMobile": "true",
       "X-Rewards-TimeZone": tzName,
-      "X-Rewards-TimeZoneOffset": String(tzOffset)
+      "X-Rewards-TimeZoneOffset": String(tzOffset),
+      ...extraHeaders
     },
     body: JSON.stringify(activityBody)
   }, {
     label: "postRewardsActivity",
     timeoutMs: 20000
   });
+}
+
+function getAppPlatformHeaders(accessToken, channel = "SAAndroid", countryCode = "us") {
+  const { tzName } = getDeviceTimezone();
+  if (channel === "SAIOS") {
+    return {
+      Authorization: "Bearer " + accessToken,
+      Accept: "*/*",
+      "Cache-Control": "no-cache",
+      "X-Rewards-AppId": "SAIOS/33.4.440603001",
+      "X-Rewards-PartnerId": "startapp",
+      "X-Rewards-Flights": "rwgobig",
+      "X-Rewards-Country": countryCode,
+      "X-Rewards-Language": "en",
+      "X-Rewards-IsMobile": "true",
+      "X-Rewards-TimeZone": tzName
+    };
+  }
+  return {
+    Authorization: "Bearer " + accessToken,
+    Accept: "*/*",
+    "Cache-Control": "no-cache",
+    "X-Rewards-AppId": "SAAndroid/34.5.450113001",
+    "X-Rewards-PartnerId": "BingHomepage",
+    "X-Rewards-Country": countryCode,
+    "X-Rewards-Language": "en",
+    "X-Rewards-IsMobile": "true",
+    "X-Rewards-TimeZone": tzName
+  };
+}
+
+function isAppPromoComplete(promo) {
+  if (!promo || !promo.attributes) {
+    return false;
+  }
+  if (String(promo.attributes.complete || "").trim().toLowerCase() === "true") {
+    return true;
+  }
+  const prog = parseInt(promo.attributes.pointprogress, 10);
+  const max = parseInt(promo.attributes.pointmax, 10);
+  return Number.isFinite(prog) && Number.isFinite(max) && max > 0 && prog >= max;
+}
+
+function isSameDateInTimezone(timestampMs, tzName) {
+  if (!Number.isFinite(timestampMs)) {
+    return false;
+  }
+  try {
+    const fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tzName || "UTC",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    });
+    return fmt.format(new Date(timestampMs)) === fmt.format(new Date());
+  } catch (err) {
+    const d1 = new Date(timestampMs);
+    const d2 = new Date();
+    return d1.getFullYear() === d2.getFullYear() && d1.getMonth() === d2.getMonth() && d1.getDate() === d2.getDate();
+  }
+}
+
+function generateRandomHex(byteLength = 64) {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function fetchAppDashboardChannel(accessToken, channel = "SAAndroid", countryCode = "us") {
+  await enableBingAppUA(channel === "SAIOS" ? SAIOS_CHECKIN_UA : SAANDROID_APP_UA);
+  const res = await fetchWithLagGuard(
+    "https://prod.rewardsplatform.microsoft.com/dapi/me?channel=" + encodeURIComponent(channel) + "&options=613",
+    {
+      method: "GET",
+      headers: getAppPlatformHeaders(accessToken, channel, countryCode)
+    },
+    {
+      label: "AppDashboard/" + channel,
+      timeoutMs: 15000
+    }
+  );
+  if (!res || !res.ok) {
+    return {
+      ok: false,
+      status: res ? res.status : 0,
+      data: null
+    };
+  }
+  const json = await res.json().catch(() => null);
+  return {
+    ok: Boolean(json?.response),
+    status: res.status,
+    data: json
+  };
+}
+
+async function runAppSapphirePromotions(accessToken, countryCode) {
+  let sapphirePoints = 0;
+  let completedCount = 0;
+  try {
+    const dashRes = await fetchAppDashboardChannel(accessToken, "SAAndroid", countryCode);
+    if (!dashRes.ok) {
+      return { earnedPoints: 0, count: 0 };
+    }
+    const promos = Array.isArray(dashRes.data?.response?.promotions) ? dashRes.data.response.promotions : [];
+    const pendingSapphire = promos.filter(p => {
+      const attrs = p?.attributes || {};
+      const pType = String(attrs.type || "").trim().toLowerCase();
+      const offerId = String(attrs.offerid || p?.name || "").trim();
+      return offerId && pType === "sapphire" && !isAppPromoComplete(p);
+    });
+    if (pendingSapphire.length === 0) {
+      return { earnedPoints: 0, count: 0 };
+    }
+    console.log("[AppPromotions] 💎 Tìm thấy " + pendingSapphire.length + " thẻ thưởng App (sapphire) chưa nhận!");
+    let prevBalance = Number(dashRes.data.response?.balance) || 0;
+    const extraHdrs = {
+      "X-Rewards-AppId": "SAAndroid/34.5.450113001",
+      "X-Rewards-PartnerId": "BingHomepage"
+    };
+    for (const promo of pendingSapphire) {
+      if (searchState.abortSignal) {
+        break;
+      }
+      const offerId = String(promo.attributes?.offerid || promo.name || "").trim();
+      await enableBingAppUA(SAANDROID_APP_UA);
+      const actRes = await postRewardsActivity(
+        accessToken,
+        {
+          id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2),
+          amount: 1,
+          type: 101,
+          channel: "SAAndroid",
+          attributes: {
+            offerid: offerId
+          },
+          country: countryCode
+        },
+        countryCode,
+        extraHdrs
+      );
+      if (actRes && actRes.ok) {
+        await delay(1000);
+        const verifyDash = await fetchAppDashboardChannel(accessToken, "SAAndroid", countryCode);
+        const newBal = Number(verifyDash.data?.response?.balance);
+        if (Number.isFinite(newBal) && newBal > prevBalance) {
+          const delta = newBal - prevBalance;
+          sapphirePoints += delta;
+          prevBalance = newBal;
+          completedCount++;
+          console.log("[AppPromotions] ✅ Đã nhận thẻ App [" + offerId + "]: +" + delta + " pts");
+        } else {
+          completedCount++;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[AppPromotions] ⚠️ Lỗi khi quét thẻ thưởng App:", err.message);
+  }
+  return {
+    earnedPoints: sapphirePoints,
+    count: completedCount
+  };
 }
 let _cachedAccountAge = null;
 let _cachedAccountAgeTime = 0;
@@ -3922,137 +4599,168 @@ async function getValidRewardsAccessToken(forceRefresh = false) {
 }
 
 async function doDailyCheckInAPI(existingToken) {
-  console.log("[DailyCheckIn] 📅 Bắt đầu Daily Check-In qua API...");
+  console.log("[DailyCheckIn] 📅 Bắt đầu Daily Check-In chuẩn kênh SAIOS (BingSapphire/startapp)...");
   chrome.action.setBadgeText({
     text: "📅"
   }).catch(() => {});
   chrome.action.setBadgeBackgroundColor({
     color: "#4CAF50"
   }).catch(() => {});
-  searchState.lastStatusText = "📅 Đang Check-In...";
+  searchState.lastStatusText = "📅 Đang kiểm tra Check-In (SAIOS)...";
   broadcastStatus();
   try {
-    await enableBingAppUA();
-    const {
-      tzName
-    } = getDeviceTimezone();
-    const response = await fetchWithLagGuard("https://prod.rewardsplatform.microsoft.com/dapi/me", {
-      headers: {
-        Authorization: "Bearer " + existingToken,
-        "X-Rewards-Language": "en",
-        "X-Rewards-ismobile": "true",
-        "X-Rewards-TimeZone": tzName
-      }
-    }, {
-      label: "DailyCheckIn/me",
-      timeoutMs: 15000
-    });
-    if (!response || !response.ok) {
-      const statusCode = response ? response.status : 0;
-      console.error("[DailyCheckIn] ❌ Không lấy được user data:", statusCode || "user stopped");
+    const { tzName } = getDeviceTimezone();
+    const ipCountry = await getIPCountry();
+    let countryCode = ipCountry || "us";
+
+    const saiosDash = await fetchAppDashboardChannel(existingToken, "SAIOS", countryCode);
+    if (!saiosDash.ok) {
+      console.error("[DailyCheckIn] ❌ Không lấy được dữ liệu SAIOS:", saiosDash.status || "stopped");
       await disableBingAppUA();
       return {
         success: false,
         earnedPoints: 0,
-        statusCode,
-        error: statusCode ? "HTTP " + statusCode : "Đã hủy"
+        statusCode: saiosDash.status,
+        error: saiosDash.status ? "HTTP " + saiosDash.status : "Đã hủy"
       };
     }
-    const jsonData = await response.json();
-    const tempVal = (jsonData.response?.country || "us").toLowerCase();
-    const countryCode = await getIPCountry();
-    const tempVal2 = countryCode || tempVal || "us";
-    const tempVal3 = jsonData.response?.balance ?? 0;
-    console.log("[DailyCheckIn] 🌍 Profile: " + tempVal + " | IP Country: " + countryCode + " | Using: " + tempVal2 + " | Balance: " + tempVal3);
-    console.log("[DailyCheckIn] 🔄 Thử type 101...");
-    const nowMs = {
-      amount: 1,
-      country: tempVal2,
-      id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2),
-      type: 101,
-      attributes: {
-        offerid: "Gamification_Sapphire_DailyCheckIn"
-      }
-    };
-    const tempVal4 = await postRewardsActivity(existingToken, nowMs, tempVal2);
-    if (tempVal4 && tempVal4.ok) {
-      const jsonData2 = await tempVal4.json();
-      const tempVal5 = jsonData2.response?.balance ?? tempVal3;
-      const tempVal6 = tempVal5 - tempVal3;
-      if (tempVal6 > 0) {
-        console.log("[DailyCheckIn] ✅ Check-in type 101 thành công! +" + tempVal6 + " pts");
-        chrome.action.setBadgeText({
-          text: "✅"
-        }).catch(() => {});
+
+    const profileCountry = String(saiosDash.data?.response?.country || "us").toLowerCase();
+    countryCode = ipCountry || profileCountry || "us";
+    let beforeBalance = Number(saiosDash.data?.response?.balance) || 0;
+    const promotions = Array.isArray(saiosDash.data?.response?.promotions) ? saiosDash.data.response.promotions : [];
+    const checkInPromo = promotions.find(p => {
+      const t = String(p?.attributes?.type || "").trim().toLowerCase();
+      const oid = String(p?.attributes?.offerid || p?.name || "").trim().toLowerCase();
+      return t === "checkin" || oid === "gamification_sapphire_dailycheckin";
+    });
+
+    const lastUpdatedMs = Date.parse(checkInPromo?.attributes?.last_updated || "");
+    const alreadyCheckedInToday =
+      isAppPromoComplete(checkInPromo) ||
+      (Number.isFinite(lastUpdatedMs) && isSameDateInTimezone(lastUpdatedMs, tzName));
+
+    let checkInGained = 0;
+    if (alreadyCheckedInToday) {
+      console.log("[DailyCheckIn] ✅ Hôm nay đã Check-In rồi trên SAIOS (last_updated=" + (checkInPromo?.attributes?.last_updated || "complete") + ") — bỏ qua gửi POST thừa!");
+    } else {
+      console.log("[DailyCheckIn] 🌍 Country: " + countryCode + " | Balance: " + beforeBalance + " | Đang gửi SAIOS type=103...");
+      await enableBingAppUA(SAIOS_CHECKIN_UA);
+      const saiosExtraHeaders = {
+        "X-Rewards-AppId": "SAIOS/33.4.440603001",
+        "X-Rewards-PartnerId": "startapp",
+        "X-Rewards-Flights": "rwgobig"
+      };
+      const subRes = await postRewardsActivity(
+        existingToken,
+        {
+          risk_context: {},
+          type: 103,
+          channel: "SAIOS",
+          attributes: {},
+          id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2),
+          amount: 1,
+          country: countryCode
+        },
+        countryCode,
+        saiosExtraHeaders
+      );
+
+      if (!subRes) {
         await disableBingAppUA();
         return {
-          success: true,
-          earnedPoints: tempVal6,
-          balance: tempVal5,
-          alreadyDone: false
+          success: false,
+          earnedPoints: 0,
+          error: "Đã dừng"
         };
       }
-    }
-    if (!tempVal4) {
-      console.log("[DailyCheckIn] ⏹️ User dừng giữa chừng — bỏ check-in.");
-      await disableBingAppUA();
-      return {
-        success: false,
-        earnedPoints: 0,
-        error: "Đã dừng"
-      };
-    }
-    console.log("[DailyCheckIn] 🔄 Type 101 không có điểm, thử type 103...");
-    const nowMs2 = {
-      amount: 1,
-      country: tempVal2,
-      id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2),
-      type: 103,
-      attributes: {
-        offerid: "Gamification_Sapphire_DailyCheckIn"
+
+      if (subRes.ok) {
+        const subJson = await subRes.json().catch(() => null);
+        const directBal = Number(subJson?.response?.balance);
+        if (Number.isFinite(directBal) && directBal > beforeBalance) {
+          checkInGained = directBal - beforeBalance;
+          beforeBalance = directBal;
+        }
       }
-    };
-    const tempVal5 = await postRewardsActivity(existingToken, nowMs2, tempVal2);
-    if (tempVal5 && tempVal5.ok) {
-      const jsonData2 = await tempVal5.json();
-      const tempVal6 = jsonData2.response?.balance ?? tempVal3;
-      const tempVal7 = tempVal6 - tempVal3;
-      if (tempVal7 > 0) {
-        console.log("[DailyCheckIn] ✅ Check-in type 103 thành công! +" + tempVal7 + " pts");
-      } else {
-        console.log("[DailyCheckIn] ✅ Đã check-in rồi hôm nay (cả 101 + 103 đều 0 pts)");
+
+      if (checkInGained === 0 && !searchState.abortSignal) {
+        for (let v = 0; v < 3; v++) {
+          await delay(1500);
+          if (searchState.abortSignal) break;
+          const afterDash = await fetchAppDashboardChannel(existingToken, "SAIOS", countryCode);
+          if (afterDash.ok) {
+            const newBal = Number(afterDash.data?.response?.balance);
+            if (Number.isFinite(newBal) && newBal > beforeBalance) {
+              checkInGained = newBal - beforeBalance;
+              beforeBalance = newBal;
+              break;
+            }
+            const afterPromos = Array.isArray(afterDash.data?.response?.promotions) ? afterDash.data.response.promotions : [];
+            const afterCi = afterPromos.find(p => String(p?.attributes?.type || "").toLowerCase() === "checkin");
+            const afterUpd = Date.parse(afterCi?.attributes?.last_updated || "");
+            if (isAppPromoComplete(afterCi) || (Number.isFinite(afterUpd) && isSameDateInTimezone(afterUpd, tzName))) {
+              break;
+            }
+          }
+        }
       }
-      chrome.action.setBadgeText({
-        text: "✅"
-      }).catch(() => {});
-      await disableBingAppUA();
-      return {
-        success: true,
-        earnedPoints: Math.max(0, tempVal7),
-        balance: tempVal6,
-        alreadyDone: tempVal7 <= 0
-      };
+
+      // Dự phòng tương thích cho vùng cũ nếu SAIOS không có chương trình checkin
+      if (!checkInPromo && checkInGained === 0 && !searchState.abortSignal) {
+        await enableBingAppUA(SAANDROID_APP_UA);
+        const fbRes = await postRewardsActivity(
+          existingToken,
+          {
+            amount: 1,
+            country: countryCode,
+            id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2),
+            type: 101,
+            channel: "SAAndroid",
+            attributes: {
+              offerid: "Gamification_Sapphire_DailyCheckIn"
+            }
+          },
+          countryCode,
+          {
+            "X-Rewards-AppId": "SAAndroid/34.5.450113001",
+            "X-Rewards-PartnerId": "BingHomepage"
+          }
+        );
+        if (fbRes && fbRes.ok) {
+          const fbJson = await fbRes.json().catch(() => null);
+          const fbBal = Number(fbJson?.response?.balance);
+          if (Number.isFinite(fbBal) && fbBal > beforeBalance) {
+            checkInGained += fbBal - beforeBalance;
+            beforeBalance = fbBal;
+          }
+        }
+      }
     }
-    const failStatus = tempVal5 ? tempVal5.status : 0;
-    console.warn("[DailyCheckIn] ⚠️ Check-in type 103 failed:", failStatus || "user stopped");
-    if (tempVal4.ok) {
-      chrome.action.setBadgeText({
-        text: "✅"
-      }).catch(() => {});
-      await disableBingAppUA();
-      return {
-        success: true,
-        earnedPoints: 0,
-        balance: tempVal3,
-        alreadyDone: true
-      };
+
+    // Quét thêm App Promotions (sapphire) trên SAAndroid để ăn thêm điểm ẩn trên App
+    let appPromoPts = 0;
+    if (!searchState.abortSignal) {
+      searchState.lastStatusText = "💎 Đang quét thêm thẻ thưởng App (Sapphire)...";
+      broadcastStatus();
+      const sapRes = await runAppSapphirePromotions(existingToken, countryCode);
+      appPromoPts = sapRes.earnedPoints || 0;
+      beforeBalance += appPromoPts;
     }
+
+    const totalEarned = checkInGained + appPromoPts;
+    console.log("[DailyCheckIn] ✅ Hoàn tất Check-In (+" + checkInGained + "đ) & AppPromotions (+" + appPromoPts + "đ)!");
+    chrome.action.setBadgeText({
+      text: "✅"
+    }).catch(() => {});
     await disableBingAppUA();
     return {
-      success: false,
-      earnedPoints: 0,
-      statusCode: failStatus,
-      error: failStatus ? "HTTP " + failStatus : "Lỗi kết nối"
+      success: true,
+      earnedPoints: totalEarned,
+      checkInPoints: checkInGained,
+      appPromoPoints: appPromoPts,
+      balance: beforeBalance,
+      alreadyDone: alreadyCheckedInToday && appPromoPts === 0
     };
   } catch (err) {
     console.error("[DailyCheckIn] ❌ Lỗi:", err.message);
@@ -4069,125 +4777,188 @@ async function doDailyCheckInAPI(existingToken) {
 }
 
 async function doReadToEarnAPI(existingToken, checkInBalance = null) {
-  console.log("[ReadToEarn] 📖 Bắt đầu đọc báo qua API...");
+  console.log("[ReadToEarn] 📖 Bắt đầu đọc báo qua API SAAndroid (kiểm tra quota thực tế)...");
   chrome.action.setBadgeText({
     text: "📰"
   }).catch(() => {});
   chrome.action.setBadgeBackgroundColor({
     color: "#FF9800"
   }).catch(() => {});
-  searchState.lastStatusText = "📰 Đang kết nối đọc báo...";
+  searchState.lastStatusText = "📰 Đang kiểm tra tiến độ đọc báo...";
   broadcastStatus();
   try {
-    await enableBingAppUA();
-    const randVal = 1500 + Math.floor(Math.random() * 1500);
-    await delay(randVal);
-    const {
-      tzName
-    } = getDeviceTimezone();
-    const response = await fetchWithLagGuard("https://prod.rewardsplatform.microsoft.com/dapi/me", {
-      headers: {
-        Authorization: "Bearer " + existingToken,
-        "X-Rewards-Language": "en",
-        "X-Rewards-ismobile": "true",
-        "X-Rewards-TimeZone": tzName
-      }
-    }, {
-      label: "ReadToEarn/me",
-      timeoutMs: 15000
-    });
-    if (!response || !response.ok) {
-      const statusCode = response ? response.status : 0;
-      console.error("[ReadToEarn] ❌ Không lấy được user data:", statusCode || "user stopped");
+    const ipCountry = await getIPCountry();
+    let countryCode = ipCountry || "us";
+    const dashRes = await fetchAppDashboardChannel(existingToken, "SAAndroid", countryCode);
+    if (!dashRes.ok) {
+      console.error("[ReadToEarn] ❌ Không lấy được SAAndroid dashboard:", dashRes.status || "stopped");
       await disableBingAppUA();
       return {
         success: false,
         earnedPoints: 0,
         articlesRead: 0,
-        statusCode,
-        error: statusCode ? "HTTP " + statusCode : "Đã dừng"
+        statusCode: dashRes.status,
+        error: dashRes.status ? "HTTP " + dashRes.status : "Đã dừng"
       };
     }
-    const jsonData = await response.json();
-    let tempVal = jsonData.response?.balance ?? 0;
-    const tempVal2 = (jsonData.response?.country || "us").toLowerCase();
-    const countryCode = await getIPCountry();
-    const tempVal3 = countryCode || tempVal2 || "us";
-    console.log("[ReadToEarn] 💰 Balance: " + tempVal + " | Profile: " + tempVal2 + " | IP: " + countryCode + " | Using: " + tempVal3);
-    const numVal = 10;
-    let numVal2 = 0;
+
+    const profileCountry = String(dashRes.data?.response?.country || "us").toLowerCase();
+    countryCode = ipCountry || profileCountry || "us";
+    let currentBalance = Number(dashRes.data?.response?.balance) || 0;
+    const promotions = Array.isArray(dashRes.data?.response?.promotions) ? dashRes.data.response.promotions : [];
+    const readPromo = promotions.find(p => {
+      const t = String(p?.attributes?.type || "").trim().toLowerCase();
+      const oid = String(p?.attributes?.offerid || p?.name || "").trim().toLowerCase();
+      return t === "msnreadearn" || oid === "enus_readarticle3_30points";
+    });
+
+    const offerId = String(readPromo?.attributes?.offerid || readPromo?.name || "ENUS_readarticle3_30points").trim();
+    let currentProgress = parseInt(readPromo?.attributes?.pointprogress, 10);
+    if (!Number.isFinite(currentProgress)) currentProgress = 0;
+    let pointMax = parseInt(readPromo?.attributes?.pointmax, 10);
+    if (!Number.isFinite(pointMax) || pointMax <= 0) pointMax = 30;
+
+    if (readPromo && isAppPromoComplete(readPromo)) {
+      console.log("[ReadToEarn] ✅ Đã đạt tối đa tiến độ đọc báo hôm nay (" + currentProgress + "/" + pointMax + "đ) — bỏ qua ngay!");
+      chrome.action.setBadgeText({
+        text: "✅"
+      }).catch(() => {});
+      await disableBingAppUA();
+      return {
+        success: true,
+        earnedPoints: 0,
+        articlesRead: 0,
+        reachedLimit: true,
+        pointProgress: currentProgress,
+        pointMax,
+        balance: currentBalance
+      };
+    }
+
+    const remainingPoints = Math.max(0, pointMax - currentProgress);
+    const neededArticles = remainingPoints > 0 ? Math.ceil(remainingPoints / 3) : 10;
+    const maxReports = Math.min(15, Math.max(neededArticles + 2, 1));
+    console.log("[ReadToEarn] 💰 Balance: " + currentBalance + " | Tiến độ hiện tại: " + currentProgress + "/" + pointMax + "đ (Cần đọc ~" + neededArticles + " bài)");
+    setTaskStatus("readtoearn", "running", "⏳ " + currentProgress + "/" + pointMax + "đ...");
+
+    const saAndroidHeaders = {
+      "X-Rewards-AppId": "SAAndroid/34.5.450113001",
+      "X-Rewards-PartnerId": "BingHomepage"
+    };
+
+    let totalGained = 0;
     let articlesRead = 0;
     let reachedLimit = false;
     let stopError = "";
-    for (let i = 0; i < numVal; i++) {
+    let unchangedStreak = 0;
+
+    for (let report = 1; report <= maxReports; report++) {
       if (searchState.abortSignal) {
         console.log("[ReadToEarn] ⏹️ Nhận lệnh dừng, ngắt đọc báo.");
         break;
       }
-      const nowMs = {
-        amount: 1,
-        country: tempVal3,
-        id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2),
-        type: 101,
-        attributes: {
-          offerid: "ENUS_readarticle3_30points"
-        }
-      };
       try {
-        const tempVal4 = await postRewardsActivity(existingToken, nowMs, tempVal3);
-        if (!tempVal4) {
-          console.log("[ReadToEarn] ⏹️ User dừng giữa lúc chờ mạng.");
+        await enableBingAppUA(SAANDROID_APP_UA);
+        const subRes = await postRewardsActivity(
+          existingToken,
+          {
+            id: generateRandomHex(64),
+            amount: 1,
+            type: 101,
+            channel: "SAAndroid",
+            attributes: {
+              offerid: offerId
+            },
+            country: countryCode
+          },
+          countryCode,
+          saAndroidHeaders
+        );
+        if (!subRes) {
           stopError = "Đã dừng";
           break;
         }
-        if (!tempVal4.ok) {
-          console.warn("[ReadToEarn] ⚠️ Article " + (i + 1) + " failed: " + tempVal4.status + " — dừng vòng.");
-          stopError = "HTTP " + tempVal4.status;
+        if (!subRes.ok) {
+          stopError = "HTTP " + subRes.status;
           break;
         }
-        const jsonData2 = await tempVal4.json();
-        const tempVal5 = jsonData2.response?.balance ?? tempVal;
-        if (tempVal5 === tempVal) {
-          console.log("[ReadToEarn] 📰 Đã đọc hết bài hoặc đạt giới hạn ngày (sau " + i + " bài)");
-          reachedLimit = true;
-          break;
+
+        await delay(1400);
+        const verifyDash = await fetchAppDashboardChannel(existingToken, "SAAndroid", countryCode);
+        let gainedThisReport = 0;
+        if (verifyDash.ok) {
+          const newBal = Number(verifyDash.data?.response?.balance);
+          const vPromos = Array.isArray(verifyDash.data?.response?.promotions) ? verifyDash.data.response.promotions : [];
+          const vRead = vPromos.find(p => String(p?.attributes?.offerid || p?.name || "").toLowerCase() === offerId.toLowerCase());
+          const newProg = parseInt(vRead?.attributes?.pointprogress, 10);
+
+          if (Number.isFinite(newProg) && newProg > currentProgress) {
+            gainedThisReport = newProg - currentProgress;
+            currentProgress = newProg;
+          } else if (Number.isFinite(newBal) && newBal > currentBalance) {
+            gainedThisReport = newBal - currentBalance;
+            currentProgress = Math.min(pointMax, currentProgress + gainedThisReport);
+          }
+          if (Number.isFinite(newBal)) {
+            currentBalance = newBal;
+          }
+
+          if (isAppPromoComplete(vRead) || currentProgress >= pointMax) {
+            totalGained += gainedThisReport;
+            if (gainedThisReport > 0) articlesRead++;
+            reachedLimit = true;
+            console.log("[ReadToEarn] 🎉 Đã đạt tối đa " + currentProgress + "/" + pointMax + "đ!");
+            break;
+          }
         }
-        const tempVal6 = tempVal5 - tempVal;
-        numVal2 += tempVal6;
-        articlesRead++;
-        console.log("[ReadToEarn] 📰 Đọc bài " + (i + 1) + "/" + numVal + " | +" + tempVal6 + " pts | Balance: " + tempVal5);
+
+        if (gainedThisReport <= 0) {
+          unchangedStreak++;
+          if (unchangedStreak >= 2) {
+            console.log("[ReadToEarn] 📰 Điểm không tăng sau 2 lần kiểm tra — đã đạt giới hạn ngày (" + currentProgress + "/" + pointMax + "đ).");
+            reachedLimit = true;
+            break;
+          }
+        } else {
+          unchangedStreak = 0;
+          totalGained += gainedThisReport;
+          articlesRead++;
+        }
+
         chrome.action.setBadgeText({
-          text: "" + (i + 1)
+          text: currentProgress + "đ"
         }).catch(() => {});
-        searchState.lastStatusText = "📰 Đọc bài " + (i + 1) + "/" + numVal + " (+" + numVal2 + " pts)";
-        setTaskStatus("readtoearn", "running", "⏳ Bài " + (i + 1) + "/" + numVal + " (+" + numVal2 + "đ)");
+        searchState.lastStatusText = "📰 Đọc báo: " + currentProgress + "/" + pointMax + "đ (+" + totalGained + "đ)";
+        setTaskStatus("readtoearn", "running", "⏳ " + currentProgress + "/" + pointMax + "đ");
         if (checkInBalance) {
-          injectToast(checkInBalance, "📰 Đọc bài " + (i + 1) + "/" + numVal + " | +" + numVal2 + " pts", 0).catch(() => {});
+          injectToast(checkInBalance, "📰 Đọc báo: " + currentProgress + "/" + pointMax + "đ (+" + totalGained + " pts)", 0).catch(() => {});
         }
-        tempVal = tempVal5;
-        if (i < numVal - 1 && !searchState.abortSignal) {
-          const randVal2 = 7000 + Math.floor(Math.random() * 8000);
-          const randVal3 = Math.floor(Math.random() * 2000) - 1000;
-          await delay(Math.max(5000, randVal2 + randVal3));
+
+        if (currentProgress < pointMax && report < maxReports && !searchState.abortSignal) {
+          const waitMs = 6500 + Math.floor(Math.random() * 6500);
+          await delay(waitMs);
         }
       } catch (err) {
-        console.warn("[ReadToEarn] ⚠️ Error article " + (i + 1) + ":", err.message);
+        console.warn("[ReadToEarn] ⚠️ Lỗi lần đọc " + report + ":", err.message);
         stopError = err.message;
         break;
       }
     }
-    console.log("[ReadToEarn] ✅ Hoàn thành Read to Earn! Tổng: +" + numVal2 + " pts | Balance: " + tempVal);
+
+    console.log("[ReadToEarn] ✅ Hoàn thành Read to Earn! +" + totalGained + " pts | Tiến độ: " + currentProgress + "/" + pointMax + "đ");
     chrome.action.setBadgeText({
       text: ""
     }).catch(() => {});
     await disableBingAppUA();
-    const ok = !searchState.abortSignal && !stopError && (reachedLimit || articlesRead >= numVal);
+    const ok = !searchState.abortSignal && !stopError && (reachedLimit || currentProgress >= pointMax || articlesRead >= neededArticles);
     return {
       success: ok,
-      earnedPoints: numVal2,
+      earnedPoints: totalGained,
       articlesRead,
       reachedLimit,
-      balance: tempVal,
+      pointProgress: currentProgress,
+      pointMax,
+      balance: currentBalance,
       error: stopError || ""
     };
   } catch (err) {
@@ -4204,8 +4975,6 @@ async function doReadToEarnAPI(existingToken, checkInBalance = null) {
     };
   }
 }
-let _cachedReportActivityActionId = null;
-
 function parseQuestRsc(qRsc) {
   const statusMatch = (qRsc || "").match(/"children"\s*:\s*"(\d+)\/(\d+)\s+tasks"/i);
   const doneCount = statusMatch ? parseInt(statusMatch[1], 10) : 0;
@@ -4214,24 +4983,21 @@ function parseQuestRsc(qRsc) {
   const title = ogTitleMatch ? ogTitleMatch[1].replace(/\s*[–-]\s*Microsoft Rewards$/i, "").trim() : "";
   const activities = [];
   const seen = new Set();
-  const objMatches = (qRsc || "").match(/\{[^{}]*"offerId"\s*:\s*"[^"]+"[^{}]*\}/g) || [];
-  for (const rawObj of objMatches) {
-    try {
-      const parsed = JSON.parse(rawObj);
-      if (parsed?.offerId && (parsed.href || parsed.destination) && !seen.has(parsed.offerId)) {
-        seen.add(parsed.offerId);
-        const href = parsed.href || parsed.destination || "";
-        activities.push({
-          offerId: parsed.offerId,
-          hash: parsed.hash || "",
-          href: href,
-          linkText: parsed.linkText || parsed.title || parsed.offerId,
-          ariaLabel: parsed.ariaLabel || "",
-          isCompleted: Boolean(parsed.isCompleted),
-          isLocked: Boolean(parsed.isLocked)
-        });
-      }
-    } catch (err) {}
+  const parsedObjs = extractAllJsonObjectsContaining(qRsc || "", "\"offerId\"");
+  for (const parsed of parsedObjs) {
+    if (parsed?.offerId && (parsed.href || parsed.destination) && !seen.has(parsed.offerId)) {
+      seen.add(parsed.offerId);
+      const href = parsed.href || parsed.destination || "";
+      activities.push({
+        offerId: parsed.offerId,
+        hash: parsed.hash || "",
+        href: href,
+        linkText: parsed.linkText || parsed.title || parsed.offerId,
+        ariaLabel: parsed.ariaLabel || "",
+        isCompleted: Boolean(parsed.isCompleted),
+        isLocked: Boolean(parsed.isLocked)
+      });
+    }
   }
   activities.sort((a, b) => {
     const ma = a.offerId.match(/pcchild(\d+)/i);
@@ -4250,32 +5016,11 @@ function parseQuestRsc(qRsc) {
 }
 
 async function getRewardsReportActivityActionId(questHtml) {
-  if (_cachedReportActivityActionId) {
-    return _cachedReportActivityActionId;
-  }
-  const fallbackId = "707e6eb15bdfdd5fba193f0a77e934f7018faf87ce";
-  try {
-    const scriptSrcs = [...(questHtml || "").matchAll(/src="(\/_next\/static\/chunks\/[^"]+)"/g)].map(m => m[1]);
-    for (const src of scriptSrcs) {
-      if (searchState.abortSignal) {
-        break;
-      }
-      try {
-        const res = await fetch("https://rewards.bing.com" + src);
-        if (!res.ok) {
-          continue;
-        }
-        const text = await res.text();
-        const m = text.match(/createServerReference\)\("([0-9a-f]{40,44})"[^)]*"reportActivity"\)/);
-        if (m && m[1]) {
-          _cachedReportActivityActionId = m[1];
-          return _cachedReportActivityActionId;
-        }
-      } catch (err) {}
-    }
-  } catch (err) {}
-  _cachedReportActivityActionId = fallbackId;
-  return _cachedReportActivityActionId;
+  return getRewardsActionId(
+    [questHtml],
+    "reportActivity",
+    "707e6eb15bdfdd5fba193f0a77e934f7018faf87ce"
+  );
 }
 
 async function reportQuestActivityViaCdp(bingTabId, questId, questUrl, dplId, nextActionId, act) {
@@ -4721,6 +5466,9 @@ async function collectAndReportDailySetViaApi(createdTabId, spawnedTabsList, opt
       if (!promo || !promo.offerId || seenOfferIds.has(promo.offerId)) {
         return;
       }
+      if (isExploreOnBingOffer(promo)) {
+        return;
+      }
       if (promo.complete || promo.isRewardable === false) {
         completedOfferIds.add(promo.offerId);
         return;
@@ -4765,9 +5513,6 @@ async function collectAndReportDailySetViaApi(createdTabId, spawnedTabsList, opt
           }
         }
       }
-      if (Array.isArray(fr.exploreOnBingPromotions)) {
-        fr.exploreOnBingPromotions.forEach(addFlyoutPromo);
-      }
       if (Array.isArray(fr.exploreOnOutlookPromotions)) {
         fr.exploreOnOutlookPromotions.forEach(addFlyoutPromo);
       }
@@ -4776,6 +5521,9 @@ async function collectAndReportDailySetViaApi(createdTabId, spawnedTabsList, opt
     if (pass === 1) {
       for (const rscOffer of extraRscOffers) {
         if (!rscOffer?.offerId || seenOfferIds.has(rscOffer.offerId) || completedOfferIds.has(rscOffer.offerId)) {
+          continue;
+        }
+        if (isExploreOnBingOffer(rscOffer)) {
           continue;
         }
         const dest = rscOffer.destination || "";
@@ -4921,6 +5669,633 @@ async function collectAndReportDailySetViaApi(createdTabId, spawnedTabsList, opt
     clicked: totalProcessed,
     earnedPoints: totalEarnedPoints,
     discoveredQuestIds: Array.from(discoveredQuestIds)
+  };
+}
+
+function isExploreOnBingOffer(offer) {
+  if (!offer) {
+    return false;
+  }
+  if (typeof getExploreOnBingCategory === "function" && getExploreOnBingCategory(offer)) {
+    return true;
+  }
+  const oid = String(offer.offerId || offer.name || offer.attributes?.offerid || "").toLowerCase();
+  if (oid.includes("_exploreonbing")) {
+    return true;
+  }
+  const sub = String(
+    offer.promotionSubtype ||
+    offer.attributes?.promotional_subtype ||
+    offer.attributes?.subtype ||
+    offer.activityType ||
+    ""
+  ).toLowerCase();
+  return sub === "searchonbing";
+}
+
+async function fetchExploreOnBingSnapshot() {
+  const [vmSettled, earnSettled, dashSettled] = await Promise.allSettled([
+    fetchFlyoutViewModel(),
+    fetch("https://rewards.bing.com/earn", {
+      credentials: "include",
+      cache: "no-store"
+    }).then(async r => (r.ok ? { html: await r.text(), url: r.url } : { html: "", url: "" })),
+    fetch("https://rewards.bing.com/dashboard", {
+      credentials: "include",
+      cache: "no-store"
+    }).then(async r => (r.ok ? { html: await r.text(), url: r.url } : { html: "", url: "" }))
+  ]);
+
+  const vm = vmSettled.status === "fulfilled" ? vmSettled.value : null;
+  const earnObj = earnSettled.status === "fulfilled" ? earnSettled.value : { html: "", url: "" };
+  const dashObj = dashSettled.status === "fulfilled" ? dashSettled.value : { html: "", url: "" };
+  const earnHtml = earnObj.html || "";
+  const dashHtml = dashObj.html || "";
+  if (earnHtml) {
+    _lastEarnHtml = earnHtml;
+    _lastEarnDplId = extractRewardsDplId(earnHtml);
+  }
+  const earnRsc = earnHtml ? extractRscStreamText(earnHtml) : "";
+  const dashRsc = dashHtml ? extractRscStreamText(dashHtml) : "";
+  const earnDplId = extractRewardsDplId(earnHtml) || extractRewardsDplId(dashHtml);
+
+  const cgSet = new Set();
+  const addCg = raw => {
+    const str = String(raw || "").trim();
+    if (!str) return;
+    for (const part of str.split(",")) {
+      const clean = part.trim();
+      if (clean) cgSet.add(clean);
+    }
+  };
+
+  const offerMap = new Map();
+  const upsertOffer = (raw, forceExplore = false) => {
+    if (!raw) return;
+    addCg(raw.categoryGroup || raw.attributes?.category_group);
+    const oid = String(raw.offerId || raw.name || raw.attributes?.offerid || "").trim();
+    if (!oid) return;
+    if (!forceExplore && !isExploreOnBingOffer(raw)) return;
+
+    const prev = offerMap.get(oid) || {};
+    const isComp = Boolean(
+      prev.isCompleted ||
+      raw.isCompleted ||
+      raw.complete ||
+      String(raw.attributes?.complete || "").toLowerCase() === "true" ||
+      raw.isRewardable === false
+    );
+    const isLock = Boolean(
+      raw.isLocked ||
+      raw.exclusiveLockedFeatureStatus === "locked"
+    );
+    offerMap.set(oid, {
+      offerId: oid,
+      title: raw.title || prev.title || raw.name || oid,
+      hash: raw.hash || prev.hash || "",
+      points: Number(raw.points || raw.pointProgressMax || raw.attributes?.max || prev.points) || 0,
+      destination: raw.destination || raw.destinationUrl || raw.attributes?.destination || prev.destination || "",
+      categoryGroup: String(raw.categoryGroup || raw.attributes?.category_group || prev.categoryGroup || "").trim(),
+      isCompleted: isComp,
+      isLocked: isLock
+    });
+  };
+
+  const fr = vm?.flyoutResult;
+  if (fr) {
+    if (Array.isArray(fr.exploreOnBingPromotions)) {
+      fr.exploreOnBingPromotions.forEach(p => upsertOffer(p, true));
+    }
+    if (Array.isArray(fr.morePromotions)) {
+      fr.morePromotions.forEach(p => upsertOffer(p, false));
+    }
+  }
+
+  const allRscOffers = extractAllJsonObjectsContaining(earnRsc + "\n" + dashRsc, "\"offerId\"");
+  for (const o of allRscOffers) {
+    upsertOffer(o, false);
+  }
+
+  const offers = Array.from(offerMap.values());
+  const pendingOffers = offers.filter(o => !o.isCompleted && !o.isLocked);
+  const completedCount = offers.filter(o => o.isCompleted).length;
+
+  return {
+    offers,
+    pendingOffers,
+    completedCount,
+    totalCount: offers.length,
+    combinedCg: Array.from(cgSet).join(","),
+    earnHtml,
+    dashHtml,
+    earnRsc,
+    dashRsc,
+    earnUrl: earnObj.url || dashObj.url || "",
+    earnDplId,
+    vm
+  };
+}
+
+async function doExploreOnBingTask(options = {}) {
+  searchState.abortSignal = false;
+  await disableMobileUA();
+  chrome.action.setBadgeText({
+    text: "🧭"
+  }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({
+    color: "#0284c7"
+  }).catch(() => {});
+  searchState.lastStatusText = "🧭 Đang quét nhiệm vụ Explore on Bing...";
+  broadcastStatus();
+
+  let snap = await fetchExploreOnBingSnapshot();
+  if (!snap.earnRsc && !snap.dashRsc && !snap.vm) {
+    let warmupTab = null;
+    try {
+      warmupTab = await chrome.tabs.create({
+        url: "https://rewards.bing.com/earn",
+        active: false
+      });
+      await waitForTabLoad(warmupTab.id, 12000).catch(() => {});
+      await delay(1800);
+      snap = await fetchExploreOnBingSnapshot();
+    } catch (err) {} finally {
+      if (warmupTab?.id) {
+        chrome.tabs.remove(warmupTab.id).catch(() => {});
+      }
+    }
+  }
+
+  const accStatus = detectRewardsAccountStatusFromHtml(
+    snap.earnHtml || snap.dashHtml,
+    snap.earnRsc || snap.dashRsc,
+    snap.earnUrl
+  );
+  if (accStatus !== "OK" && (snap.earnHtml || snap.dashHtml)) {
+    return {
+      status: accStatus,
+      completed: 0,
+      earnedPoints: 0,
+      summaryText: "❌ " + accStatus
+    };
+  }
+
+  if (snap.pendingOffers.length === 0) {
+    const label = snap.totalCount > 0
+      ? "✅ Xong " + snap.completedCount + "/" + snap.totalCount + " thẻ"
+      : "✅ Không có thẻ";
+    const msg = snap.totalCount > 0
+      ? "🧭 Tất cả " + snap.totalCount + " thẻ Explore on Bing đều đã hoàn thành!"
+      : "🧭 Tài khoản hiện không có nhiệm vụ Explore on Bing nào chờ làm.";
+    console.log("[ExploreOnBing] " + msg);
+    chrome.action.setBadgeText({
+      text: "✅"
+    }).catch(() => {});
+    return {
+      status: "OK",
+      completed: 0,
+      totalCount: snap.totalCount,
+      earnedPoints: 0,
+      summaryText: label,
+      message: msg
+    };
+  }
+
+  console.log("[ExploreOnBing] 🧭 Tìm thấy " + snap.pendingOffers.length + "/" + snap.totalCount + " thẻ Explore on Bing chưa làm:", snap.pendingOffers.map(o => o.offerId + " (" + o.title + ")").join(", "));
+  const reportActivityId = await getRewardsActionId(
+    [snap.earnHtml, snap.dashHtml],
+    "reportActivity",
+    "707e6eb15bdfdd5fba193f0a77e934f7018faf87ce"
+  );
+
+  let completedThisRun = 0;
+  let earnedPoints = 0;
+
+  await withBingHelperTab(null, async bingHelperTabId => {
+    for (let idx = 0; idx < snap.pendingOffers.length; idx++) {
+      if (searchState.abortSignal) {
+        break;
+      }
+      const offer = snap.pendingOffers[idx];
+      const topicInfo = typeof findExploreOnBingQueries === "function"
+        ? findExploreOnBingQueries(offer)
+        : { category: "", topicTitle: offer.title, queries: [] };
+      const queries = topicInfo.queries && topicInfo.queries.length > 0
+        ? topicInfo.queries
+        : [offer.title || "weather forecast near me"];
+
+      setTaskStatus("explore", "running", "⏳ Thẻ " + (idx + 1) + "/" + snap.pendingOffers.length + "...");
+      searchState.lastStatusText = "🧭 Explore (" + (idx + 1) + "/" + snap.pendingOffers.length + "): " + offer.title;
+      broadcastStatus();
+
+      // Bước 1: Kích hoạt thẻ Explore qua Next.js Server Action reportActivity (activityType = 11)
+      if (offer.hash && reportActivityId) {
+        await invokeRewardsServerActionViaCdp({
+          bingTabId: bingHelperTabId,
+          routeSegment: "earn",
+          dplId: snap.earnDplId,
+          actionId: reportActivityId,
+          bodyArgs: [
+            offer.hash,
+            11,
+            {
+              offerid: offer.offerId,
+              isPromotional: "$undefined",
+              timezoneOffset: new Date().getTimezoneOffset().toString()
+            }
+          ]
+        });
+        await delay(1400);
+      }
+
+      // Bước 2: Tìm kiếm tối đa 3 từ khóa khớp chủ đề kèm tham số cg
+      const maxTries = Math.min(3, queries.length);
+      let offerDone = false;
+      for (let attempt = 0; attempt < maxTries; attempt++) {
+        if (searchState.abortSignal) {
+          break;
+        }
+        const query = queries[attempt];
+        const cvid = generateRandomHex(16).toUpperCase();
+        const cgVal = offer.categoryGroup || snap.combinedCg || topicInfo.category || "";
+        console.log("[ExploreOnBing] 🔍 [" + offer.offerId + "] Lượt " + (attempt + 1) + "/" + maxTries + ": \"" + query + "\"" + (cgVal ? " (cg=" + cgVal + ")" : ""));
+
+        const rep = await reportBingSerpActivity({
+          query,
+          form: "QBLH",
+          cvid,
+          cg: cgVal
+        }).catch(e => ({ ok: false, reason: e.message }));
+
+        if (!rep.ok || attempt === maxTries - 1) {
+          let fbTab = null;
+          try {
+            const sp = new URLSearchParams({ q: query, form: "QBLH", cvid });
+            if (cgVal) sp.set("cg", cgVal);
+            fbTab = await chrome.tabs.create({
+              url: "https://www.bing.com/search?" + sp.toString(),
+              active: false
+            });
+            await waitForTabLoad(fbTab.id, 10000).catch(() => {});
+            await delay(2800);
+          } catch (e) {} finally {
+            if (fbTab?.id) {
+              chrome.tabs.remove(fbTab.id).catch(() => {});
+            }
+          }
+        }
+
+        await delay(4200 + Math.floor(Math.random() * 1400));
+        if (searchState.abortSignal) {
+          break;
+        }
+        const verifySnap = await fetchExploreOnBingSnapshot();
+        const updatedOffer = verifySnap.offers.find(o => o.offerId === offer.offerId);
+        if (!updatedOffer || updatedOffer.isCompleted) {
+          offerDone = true;
+          completedThisRun++;
+          earnedPoints += offer.points || 0;
+          console.log("[ExploreOnBing] ✅ Đã hoàn thành thẻ [" + offer.offerId + "] (+" + (offer.points || 0) + "đ)!");
+          break;
+        }
+      }
+      if (!offerDone) {
+        console.warn("[ExploreOnBing] ⚠️ Thẻ [" + offer.offerId + "] chưa xác nhận hoàn thành sau " + maxTries + " lượt search.");
+      }
+    }
+  });
+
+  if (searchState.abortSignal) {
+    return {
+      status: "ABORTED",
+      completed: completedThisRun,
+      earnedPoints,
+      summaryText: "⏹ Đã dừng"
+    };
+  }
+
+  const finalSnap = await fetchExploreOnBingSnapshot();
+  chrome.action.setBadgeText({
+    text: "✅"
+  }).catch(() => {});
+  const summaryText = earnedPoints > 0
+    ? "✅ +" + earnedPoints + "đ (" + finalSnap.completedCount + "/" + finalSnap.totalCount + ")"
+    : "✅ " + finalSnap.completedCount + "/" + finalSnap.totalCount + " thẻ";
+  const message = completedThisRun > 0
+    ? "🧭 Hoàn thành " + completedThisRun + " thẻ Explore on Bing" + (earnedPoints > 0 ? " (+" + earnedPoints + " điểm)" : "") + "!"
+    : "🧭 Đã chạy thử " + snap.pendingOffers.length + " thẻ Explore on Bing (" + finalSnap.completedCount + "/" + finalSnap.totalCount + " hoàn tất).";
+
+  const toastTabId = await findToastTab();
+  await injectToast(toastTabId, message, 4500).catch(() => {});
+
+  return {
+    status: "OK",
+    completed: completedThisRun,
+    totalCount: finalSnap.totalCount,
+    completedCount: finalSnap.completedCount,
+    earnedPoints,
+    summaryText,
+    message
+  };
+}
+
+function parseStreakProtectionFromRsc(rscText) {
+  if (!rscText) {
+    return null;
+  }
+  const direct = extractJsonAfterKey(rscText, "streakProtection");
+  const candidates = [];
+  if (direct && typeof direct === "object" && !Array.isArray(direct)) {
+    candidates.push(direct);
+  }
+  const foundObjs = extractAllJsonObjectsContaining(rscText, "\"isProtectionOn\"");
+  for (const o of foundObjs) {
+    candidates.push(o);
+  }
+  for (const obj of candidates) {
+    if (!obj || obj.isProtectionOn === undefined) {
+      continue;
+    }
+    const isOn = obj.isProtectionOn === true || String(obj.isProtectionOn).toLowerCase() === "true";
+    const rawRem = obj.remainingDays ?? obj.remainingProtectionDays ?? obj.daysRemaining;
+    const remNum = rawRem !== undefined && rawRem !== null && rawRem !== "" ? parseInt(rawRem, 10) : null;
+    return {
+      exists: true,
+      isProtectionOn: isOn,
+      remainingDays: Number.isFinite(remNum) ? remNum : null
+    };
+  }
+  return null;
+}
+
+function detectSearchMultiplierPerks(rscText, userInfoJson = null) {
+  const perks = [];
+  const seenIds = new Set();
+  const rscOffers = extractAllJsonObjectsContaining(rscText || "", "\"offerId\"");
+  const rscMap = new Map();
+  for (const o of rscOffers) {
+    if (o?.offerId) {
+      rscMap.set(o.offerId, o);
+    }
+  }
+
+  const rawCandidates = [...rscOffers];
+  const dash = userInfoJson?.dashboard;
+  if (dash) {
+    if (dash.promotionalItem) rawCandidates.push(dash.promotionalItem);
+    if (Array.isArray(dash.promotionalItems)) rawCandidates.push(...dash.promotionalItems);
+    if (Array.isArray(dash.morePromotions)) rawCandidates.push(...dash.morePromotions);
+  }
+
+  for (const item of rawCandidates) {
+    if (!item || typeof item !== "object") continue;
+    const oid = String(item.offerId || item.name || item.attributes?.offerid || "").trim();
+    if (!oid || seenIds.has(oid)) continue;
+
+    let mult = Number(item.searchMultiplier || item.attributes?.search_multiplier) || 0;
+    const textBlob = [
+      item.title,
+      item.description,
+      item.subtitle,
+      item.linkText,
+      item.attributes?.title,
+      item.attributes?.description
+    ].filter(Boolean).join(" ");
+
+    if (!(mult > 1)) {
+      const mText = textBlob.match(/search\s*(\d+)\s*x\s*more/i) || textBlob.match(/(\d+)\s*x\s*(?:search|bing\s*search)\s*points/i);
+      if (mText && Number(mText[1]) > 1) {
+        mult = Number(mText[1]);
+      }
+    }
+    if (!(mult > 1)) {
+      const mId = oid.match(/optin[_-]?(\d+)x/i);
+      if (mId && Number(mId[1]) > 1) {
+        mult = Number(mId[1]);
+      }
+    }
+
+    if (!(mult > 1)) {
+      continue;
+    }
+
+    seenIds.add(oid);
+    const rscRef = rscMap.get(oid) || {};
+    const isCompleted = Boolean(
+      item.isCompleted ||
+      rscRef.isCompleted ||
+      item.complete ||
+      item.isActivated ||
+      String(item.attributes?.complete || "").toLowerCase() === "true"
+    );
+    perks.push({
+      offerId: oid,
+      hash: item.hash || rscRef.hash || "",
+      multiplier: mult,
+      activityType: Number(item.activityType || rscRef.activityType) || 11,
+      isCompleted,
+      title: item.title || rscRef.title || (mult + "x Search Points")
+    });
+  }
+  return perks;
+}
+
+async function doStreakProtectionAndPerkTask() {
+  searchState.abortSignal = false;
+  chrome.action.setBadgeText({
+    text: "🛡️"
+  }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({
+    color: "#10b981"
+  }).catch(() => {});
+  searchState.lastStatusText = "🛡️ Đang kiểm tra Bảo vệ Streak & Perk x2 Search...";
+  broadcastStatus();
+
+  const fetchState = async () => {
+    const [earnSettled, dashSettled, uiSettled] = await Promise.allSettled([
+      fetch("https://rewards.bing.com/earn", {
+        credentials: "include",
+        cache: "no-store"
+      }).then(async r => (r.ok ? r.text() : "")),
+      fetch("https://rewards.bing.com/dashboard", {
+        credentials: "include",
+        cache: "no-store"
+      }).then(async r => (r.ok ? r.text() : "")),
+      fetch("https://rewards.bing.com/api/getuserinfo?type=1", {
+        credentials: "include",
+        cache: "no-store"
+      }).then(async r => (r.ok ? r.json() : null))
+    ]);
+    const earnHtml = earnSettled.status === "fulfilled" ? earnSettled.value : "";
+    const dashHtml = dashSettled.status === "fulfilled" ? dashSettled.value : "";
+    const userInfo = uiSettled.status === "fulfilled" ? uiSettled.value : null;
+    if (earnHtml) {
+      _lastEarnHtml = earnHtml;
+      _lastEarnDplId = extractRewardsDplId(earnHtml);
+    }
+    const earnRsc = earnHtml ? extractRscStreamText(earnHtml) : "";
+    const dashRsc = dashHtml ? extractRscStreamText(dashHtml) : "";
+    return {
+      earnHtml,
+      dashHtml,
+      earnRsc,
+      dashRsc,
+      earnDplId: extractRewardsDplId(earnHtml),
+      dashDplId: extractRewardsDplId(dashHtml),
+      userInfo
+    };
+  };
+
+  let st = await fetchState();
+  if (!st.earnRsc && !st.dashRsc) {
+    let warmupTab = null;
+    try {
+      warmupTab = await chrome.tabs.create({
+        url: "https://rewards.bing.com/earn",
+        active: false
+      });
+      await waitForTabLoad(warmupTab.id, 12000).catch(() => {});
+      await delay(1800);
+      st = await fetchState();
+    } catch (err) {} finally {
+      if (warmupTab?.id) {
+        chrome.tabs.remove(warmupTab.id).catch(() => {});
+      }
+    }
+  }
+
+  const combinedRsc = st.earnRsc + "\n" + st.dashRsc;
+  let sp = parseStreakProtectionFromRsc(combinedRsc);
+  let perks = detectSearchMultiplierPerks(combinedRsc, st.userInfo);
+
+  let toggledProtection = false;
+  let activatedPerks = [];
+
+  const needToggleProtection = Boolean(
+    sp && !sp.isProtectionOn && (sp.remainingDays === null || sp.remainingDays > 0)
+  );
+  const pendingPerks = perks.filter(p => !p.isCompleted && p.offerId && p.hash);
+
+  if ((needToggleProtection || pendingPerks.length > 0) && !searchState.abortSignal) {
+    await withBingHelperTab(null, async bingHelperTabId => {
+      if (needToggleProtection && !searchState.abortSignal) {
+        const streakActionId = await getRewardsActionId(
+          [st.earnHtml, st.dashHtml],
+          STREAK_PROTECTION_ACTION_NAMES,
+          ""
+        );
+        if (streakActionId) {
+          console.log("[StreakPerk] 🛡️ Streak Protection đang TẮT (còn " + (sp.remainingDays ?? "?") + " ngày) → Đang tự động BẬT...");
+          const sent = await invokeRewardsServerActionViaCdp({
+            bingTabId: bingHelperTabId,
+            routeSegment: "earn",
+            dplId: st.earnDplId || st.dashDplId,
+            actionId: streakActionId,
+            bodyArgs: [true]
+          });
+          if (sent) {
+            await delay(1800);
+            const verifyEarn = await fetch("https://rewards.bing.com/earn", {
+              credentials: "include",
+              cache: "no-store"
+            }).then(async r => (r.ok ? r.text() : "")).catch(() => "");
+            if (verifyEarn) {
+              const verifySp = parseStreakProtectionFromRsc(extractRscStreamText(verifyEarn));
+              if (verifySp) {
+                sp = verifySp;
+              }
+            }
+            toggledProtection = Boolean(sp?.isProtectionOn);
+          }
+        } else {
+          console.warn("[StreakPerk] ⚠️ Không tìm thấy Server Action ID cho Streak Protection trong chunks.");
+        }
+      }
+
+      if (pendingPerks.length > 0 && !searchState.abortSignal) {
+        const reportActivityId = await getRewardsActionId(
+          [st.dashHtml, st.earnHtml],
+          "reportActivity",
+          "707e6eb15bdfdd5fba193f0a77e934f7018faf87ce"
+        );
+        for (const perk of pendingPerks) {
+          if (searchState.abortSignal) break;
+          console.log("[StreakPerk] ⚡ Phát hiện Perk nhân điểm chưa bật: " + perk.title + " (" + perk.offerId + ") → Đang kích hoạt...");
+          const sent = await invokeRewardsServerActionViaCdp({
+            bingTabId: bingHelperTabId,
+            routeSegment: "dashboard",
+            dplId: st.dashDplId || st.earnDplId,
+            actionId: reportActivityId,
+            bodyArgs: [
+              perk.hash,
+              perk.activityType || 11,
+              {
+                offerid: perk.offerId,
+                isPromotional: "true",
+                timezoneOffset: new Date().getTimezoneOffset().toString()
+              }
+            ]
+          });
+          if (sent) {
+            activatedPerks.push(perk.multiplier + "x");
+            perk.isCompleted = true;
+            await delay(1300);
+          }
+        }
+      }
+    });
+  }
+
+  chrome.action.setBadgeText({
+    text: "✅"
+  }).catch(() => {});
+
+  const activePerk = perks.find(p => p.isCompleted);
+  const perkSuffix = activePerk ? " · ⚡" + activePerk.multiplier + "x" : "";
+  let summaryText = "✅ Đã kiểm tra" + perkSuffix;
+  let stateBadge = "done";
+  let msgParts = [];
+
+  if (sp) {
+    const daysStr = sp.remainingDays !== null ? sp.remainingDays + "d" : "?d";
+    if (sp.isProtectionOn) {
+      summaryText = (toggledProtection ? "✅ Đã BẬT BV (" : "✅ BV BẬT (") + daysStr + ")" + perkSuffix;
+      msgParts.push(
+        toggledProtection
+          ? "🛡️ Đã tự động BẬT Bảo vệ Streak (còn " + daysStr + ")"
+          : "🛡️ Bảo vệ Streak đang BẬT (còn " + daysStr + ")"
+      );
+    } else if (sp.remainingDays !== null && sp.remainingDays <= 0) {
+      summaryText = "ℹ️ BV Tắt (0d)" + perkSuffix;
+      msgParts.push("🛡️ Bảo vệ Streak đang TẮT (đã dùng hết 14/14 ngày bảo vệ năm nay)");
+    } else {
+      summaryText = "⚠️ BV đang TẮT (" + daysStr + ")" + perkSuffix;
+      stateBadge = "warn";
+      msgParts.push("⚠️ Bảo vệ Streak vẫn đang TẮT (còn " + daysStr + ")");
+    }
+  } else {
+    msgParts.push("ℹ️ Đã kiểm tra Streak Protection & Perk");
+  }
+
+  if (activatedPerks.length > 0) {
+    msgParts.push("⚡ Đã kích hoạt Perk " + activatedPerks.join(", ") + " Search!");
+  } else if (activePerk) {
+    msgParts.push("⚡ Perk " + activePerk.multiplier + "x Search đang hoạt động");
+  }
+
+  const fullMessage = msgParts.join(" | ");
+  const toastTabId = await findToastTab();
+  await injectToast(toastTabId, fullMessage, 4500).catch(() => {});
+
+  return {
+    status: "OK",
+    stateBadge,
+    streakProtection: sp,
+    toggledProtection,
+    activatedPerks,
+    perks,
+    summaryText,
+    message: fullMessage
   };
 }
 
@@ -5277,6 +6652,9 @@ async function doDailySet(keepTabOpen = false, options = {}) {
     message: summaryMsg
   };
 }
+let _lastEarnHtml = "";
+let _lastEarnDplId = "";
+
 async function fetchVisualSearchStreakStatus() {
   const status = {
     availablePoints: null,
@@ -5292,6 +6670,7 @@ async function fetchVisualSearchStreakStatus() {
     destinationUrl: "https://www.bing.com/?features=vsstreak,vstooltip&form=ML2XES",
     activationOfferId: "visualsearch_streak_activation_v2",
     activationHash: "",
+    activationActivityType: 714,
     userId: "",
     channel: "BingFlyout",
     partnerId: "BingRewards",
@@ -5346,6 +6725,8 @@ async function fetchVisualSearchStreakStatus() {
     });
     if (earnRes.ok) {
       const earnHtml = await earnRes.text();
+      _lastEarnHtml = earnHtml;
+      _lastEarnDplId = extractRewardsDplId(earnHtml);
       const rsc = extractRscStreamText(earnHtml);
       const balMatch = rsc.match(/"balance"\s*:\s*(\d+)/);
       if (balMatch) {
@@ -5355,37 +6736,55 @@ async function fetchVisualSearchStreakStatus() {
       if (pcObj && pcObj.totalPoints !== undefined) {
         status.todayPoints = parseInt(pcObj.totalPoints, 10) || 0;
       }
-      const vsMarkerIdx = rsc.indexOf('"partner":"visualsearch"');
-      if (vsMarkerIdx !== -1) {
-        const searchBackStart = Math.max(0, vsMarkerIdx - 700);
-        const sub = rsc.slice(searchBackStart, vsMarkerIdx);
-        const streakKeyIdx = sub.lastIndexOf('"streak":');
-        if (streakKeyIdx !== -1) {
-          const braceIdx = rsc.indexOf("{", searchBackStart + streakKeyIdx);
-          const streakObj = extractJsonFromStrAt(rsc, braceIdx);
-          if (streakObj && streakObj.partner === "visualsearch") {
-            status.streakExists = true;
-            status.isEnabled = Boolean(streakObj.isEnabled);
-            status.isCurrentDayCompleted = Boolean(streakObj.isCurrentDayCompleted);
-            status.activitiesCompleted = Number(streakObj.activitiesCompleted) || 0;
-            status.activitiesTotal = Number(streakObj.activitiesTotal) || 1;
-            status.completedDays = Number(streakObj.completedDays) || 0;
-            status.currentDay = Number(streakObj.currentDay) || 0;
-            if (Array.isArray(streakObj.dailyPoints)) {
-              status.dailyPoints = streakObj.dailyPoints;
-            }
-            if (streakObj.destinationUrl) {
-              status.destinationUrl = streakObj.destinationUrl;
-            }
-            if (streakObj.activationOfferId) {
-              status.activationOfferId = streakObj.activationOfferId;
-            }
-            if (streakObj.activationHash) {
-              status.activationHash = streakObj.activationHash;
-            }
-            status.source = status.source ? status.source + "+earn_rsc" : "earn_rsc";
+      const streakObjs = extractAllJsonObjectsContaining(rsc, "\"partner\":\"visualsearch\"");
+      const streakObj = streakObjs.find(o => o && o.partner === "visualsearch") || null;
+      if (streakObj) {
+        status.streakExists = true;
+        status.isEnabled = Boolean(streakObj.isEnabled);
+        status.isCurrentDayCompleted = Boolean(streakObj.isCurrentDayCompleted);
+        status.activitiesCompleted = Number(streakObj.activitiesCompleted) || 0;
+        status.activitiesTotal = Number(streakObj.activitiesTotal) || 1;
+        status.completedDays = Number(streakObj.completedDays) || 0;
+        status.currentDay = Number(streakObj.currentDay) || 0;
+        if (Array.isArray(streakObj.dailyPoints)) {
+          status.dailyPoints = streakObj.dailyPoints;
+        }
+        if (streakObj.destinationUrl) {
+          status.destinationUrl = streakObj.destinationUrl;
+        }
+        if (streakObj.activationOfferId) {
+          status.activationOfferId = streakObj.activationOfferId;
+        }
+        if (streakObj.activationHash) {
+          status.activationHash = streakObj.activationHash;
+        }
+        if (Number(streakObj.activationActivityType) > 0) {
+          status.activationActivityType = Number(streakObj.activationActivityType);
+        }
+        status.source = status.source ? status.source + "+earn_rsc" : "earn_rsc";
+      }
+      if (!status.activationHash) {
+        const allOffers = extractAllJsonObjectsContaining(rsc, "\"offerId\"");
+        const actOffer = allOffers.find(o => {
+          const oid = String(o?.offerId || "").toLowerCase();
+          return (
+            oid === String(status.activationOfferId || "").toLowerCase() ||
+            oid === "visualsearch_streak_activation_v2" ||
+            oid === "ww_visualsearch_summerjuly26_activation_banner"
+          );
+        });
+        if (actOffer) {
+          status.activationOfferId = actOffer.offerId;
+          status.activationHash = actOffer.hash || status.activationHash;
+          if (Number(actOffer.activityType) > 0) {
+            status.activationActivityType = Number(actOffer.activityType);
+          } else if (String(actOffer.offerId).toLowerCase() === "ww_visualsearch_summerjuly26_activation_banner") {
+            status.activationActivityType = 11;
           }
         }
+      }
+      if (String(status.activationOfferId).toLowerCase() === "ww_visualsearch_summerjuly26_activation_banner") {
+        status.activationActivityType = 11;
       }
     }
   } catch (err) {
@@ -5393,6 +6792,7 @@ async function fetchVisualSearchStreakStatus() {
   }
   return status;
 }
+
 async function activateVisualSearchStreakIfNeeded(vsStatus) {
   if (!vsStatus || vsStatus.isEnabled) {
     return {
@@ -5400,72 +6800,219 @@ async function activateVisualSearchStreakIfNeeded(vsStatus) {
       alreadyEnabled: Boolean(vsStatus?.isEnabled)
     };
   }
-  if (!vsStatus.activationOfferId || !vsStatus.activationHash || !vsStatus.userId) {
+  if (!vsStatus.activationOfferId || !vsStatus.activationHash) {
     console.warn("[VisualSearch] ⚠️ Thiếu thông tin kích hoạt streak:", {
-      offer: vsStatus.activationOfferId,
-      hasHash: Boolean(vsStatus.activationHash),
-      hasUserId: Boolean(vsStatus.userId)
+      offer: vsStatus?.activationOfferId,
+      hasHash: Boolean(vsStatus?.activationHash)
     });
     return {
       activated: false,
       reason: "missing_activation_params"
     };
   }
+
   const results = [];
-  const candidateCalls = [
-    {
-      ActivityType: "edgedailystreak",
-      ActivitySubType: "disable"
-    },
-    {
-      ActivityType: "edgedailystreak",
-      ActivitySubType: ""
-    }
-  ];
-  for (const cand of candidateCalls) {
-    try {
-      const payload = {
-        ActivityType: cand.ActivityType,
-        ActivitySubType: cand.ActivitySubType,
-        OfferId: vsStatus.activationOfferId,
-        Channel: vsStatus.channel || "BingFlyout",
-        PartnerId: vsStatus.partnerId || "BingRewards",
-        UserId: vsStatus.userId,
-        AuthKey: vsStatus.activationHash,
-        ActivityCount: 1
-      };
-      const repRes = await fetch("https://www.bing.com/msrewards/api/v1/reportactivity", {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "text/plain;charset=UTF-8"
-        },
-        body: JSON.stringify(payload)
-      });
-      const repJson = await repRes.json().catch(() => null);
+  const actType = Number(vsStatus.activationActivityType) ||
+    (String(vsStatus.activationOfferId).toLowerCase() === "ww_visualsearch_summerjuly26_activation_banner" ? 11 : 714);
+
+  try {
+    const actionId = await getRewardsReportActivityActionId(_lastEarnHtml);
+    if (actionId) {
+      const sent = await withBingHelperTab(null, bingTabId =>
+        invokeRewardsServerActionViaCdp({
+          bingTabId,
+          routeSegment: "earn",
+          dplId: _lastEarnDplId,
+          actionId,
+          bodyArgs: [
+            vsStatus.activationHash,
+            actType,
+            {
+              offerid: vsStatus.activationOfferId,
+              isPromotional: "$undefined",
+              timezoneOffset: new Date().getTimezoneOffset().toString()
+            }
+          ]
+        })
+      );
       results.push({
-        type: cand.ActivityType,
-        subType: cand.ActivitySubType,
-        status: repRes.status,
-        resultCode: repJson?.ResultCode,
-        earned: repJson?.EarnedCredits
+        method: "server_action",
+        activityType: actType,
+        sent
       });
-      console.log("[VisualSearch] 🔓 Activate streak [" + cand.ActivityType + "/" + cand.ActivitySubType + "]: HTTP " + repRes.status, repJson);
-      if (repRes.ok && repJson?.ResultCode === 0) {
-        break;
+      if (sent) {
+        await delay(1200);
+        const verifyStatus = await fetchVisualSearchStreakStatus();
+        if (verifyStatus.isEnabled) {
+          console.log("[VisualSearch] ✅ Đã kích hoạt Visual Search Streak qua Server Action (" + actType + ")!");
+          return {
+            activated: true,
+            method: "server_action_" + actType,
+            results
+          };
+        }
       }
-    } catch (err) {
-      results.push({
-        type: cand.ActivityType,
-        error: err.message
-      });
+    }
+  } catch (saErr) {
+    results.push({
+      method: "server_action",
+      error: saErr.message
+    });
+  }
+
+  if (vsStatus.userId) {
+    const candidateCalls = [
+      {
+        ActivityType: "edgedailystreak",
+        ActivitySubType: "disable"
+      },
+      {
+        ActivityType: "edgedailystreak",
+        ActivitySubType: ""
+      }
+    ];
+    for (const cand of candidateCalls) {
+      try {
+        const payload = {
+          ActivityType: cand.ActivityType,
+          ActivitySubType: cand.ActivitySubType,
+          OfferId: vsStatus.activationOfferId,
+          Channel: vsStatus.channel || "BingFlyout",
+          PartnerId: vsStatus.partnerId || "BingRewards",
+          UserId: vsStatus.userId,
+          AuthKey: vsStatus.activationHash,
+          ActivityCount: 1
+        };
+        const repRes = await fetch("https://www.bing.com/msrewards/api/v1/reportactivity", {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "text/plain;charset=UTF-8"
+          },
+          body: JSON.stringify(payload)
+        });
+        const repJson = await repRes.json().catch(() => null);
+        results.push({
+          type: cand.ActivityType,
+          subType: cand.ActivitySubType,
+          status: repRes.status,
+          resultCode: repJson?.ResultCode
+        });
+        if (repRes.ok && repJson?.ResultCode === 0) {
+          break;
+        }
+      } catch (err) {
+        results.push({
+          type: cand.ActivityType,
+          error: err.message
+        });
+      }
     }
   }
+
   return {
     activated: true,
     results
   };
 }
+
+async function getVisualSearchSeedUrls(customImageUrl = "") {
+  const seeds = [];
+  const seen = new Set();
+  const pushSeed = url => {
+    const u = String(url || "").trim();
+    if (u && /^https?:\/\//i.test(u) && !seen.has(u)) {
+      seen.add(u);
+      seeds.push(u);
+    }
+  };
+  if (customImageUrl) {
+    pushSeed(customImageUrl);
+  }
+  try {
+    const res = await fetch("https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-US", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000)
+    });
+    if (res.ok) {
+      const json = await res.json().catch(() => null);
+      const imgs = Array.isArray(json?.images) ? [...json.images] : [];
+      for (let i = imgs.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = imgs[i];
+        imgs[i] = imgs[j];
+        imgs[j] = tmp;
+      }
+      for (const img of imgs) {
+        if (img?.url) {
+          pushSeed(new URL(img.url, "https://www.bing.com").toString());
+        }
+      }
+    }
+  } catch (err) {}
+  pushSeed("https://th.bing.com/th?id=OMR.VisualSearch.VNext.BackgroundImage.png&pid=Rewards");
+  return seeds;
+}
+
+async function acquireVisualSearchViaKblob(seedUrl) {
+  const kblobUrl =
+    "https://www.bing.com/images/kblob?iss=sbi&form=SBIHMP&sbisrc=UrlPaste&vsimg=" +
+    encodeURIComponent(seedUrl) +
+    "&imgurl=" +
+    encodeURIComponent(seedUrl);
+
+  return withBingRequestHeaders("https://www.bing.com/images", async () => {
+    const fd = new FormData();
+    fd.append("cbir", "sbi");
+    fd.append("imageBin", "");
+    fd.append("imgurl", "");
+
+    const res = await fetch(kblobUrl, {
+      method: "POST",
+      credentials: "include",
+      body: fd,
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status
+      };
+    }
+    let redirectUrl = "";
+    const text = await res.text();
+    try {
+      const parsedJson = JSON.parse(text);
+      redirectUrl = parsedJson?.redirectUrl || parsedJson?.url || "";
+    } catch (e) {
+      if (res.url && res.url.includes("/images/search")) {
+        redirectUrl = res.url;
+      }
+    }
+    if (!redirectUrl) {
+      return {
+        ok: false,
+        status: res.status,
+        reason: "no_redirect_url"
+      };
+    }
+    const fullSerpUrl = new URL(redirectUrl, "https://www.bing.com").toString();
+    const parsedUrl = new URL(fullSerpUrl);
+    const bcid = (parsedUrl.searchParams.get("bcid") || "").trim();
+    const query = (parsedUrl.searchParams.get("q") || ("imgurl:" + seedUrl)).trim();
+    const cvid = (parsedUrl.searchParams.get("cvid") || "").trim();
+    const form = (parsedUrl.searchParams.get("form") || parsedUrl.searchParams.get("FORM") || "SBIHMP").trim();
+    return {
+      ok: Boolean(bcid),
+      bcid,
+      query,
+      cvid,
+      form,
+      serpUrl: fullSerpUrl
+    };
+  });
+}
+
 async function doVisualSearch(options = {}) {
   const keepTabOpen = Boolean(options.keepTabOpen);
   const force = Boolean(options.force);
@@ -5486,14 +7033,8 @@ async function doVisualSearch(options = {}) {
   chrome.action.setBadgeBackgroundColor({
     color: "#0ea5e9"
   }).catch(() => {});
-  chrome.runtime.sendMessage({
-    type: "STATUS_UPDATE",
-    data: {
-      isRunning: searchState.isRunning,
-      currentPhase: "visualsearch",
-      statusText: "📷 Đang kiểm tra Visual Search trên Earn..."
-    }
-  }).catch(() => {});
+  searchState.lastStatusText = "📷 Đang kiểm tra Visual Search trên Earn...";
+  broadcastStatus();
 
   const beforeStatus = await fetchVisualSearchStreakStatus();
   console.log("[VisualSearch] 📊 Trạng thái TRƯỚC khi làm:", JSON.stringify(beforeStatus));
@@ -5511,128 +7052,203 @@ async function doVisualSearch(options = {}) {
 
   const activationRes = await activateVisualSearchStreakIfNeeded(beforeStatus);
   if (activationRes.activated) {
-    await delay(1200);
+    await delay(1000);
   }
 
-  const targetBingUrl = beforeStatus.destinationUrl || "https://www.bing.com/?features=vsstreak,vstooltip&form=ML2XES";
-  const createdTab = await chrome.tabs.create({
-    url: targetBingUrl,
-    active: true
-  });
-
   const passes = [];
-  const primaryMode = modeOverride === "file" ? "file" : "url";
-  const secondaryMode = primaryMode === "url" ? "file" : "url";
-  const modesToRun = options.bothModes ? ["url", "file"] : [primaryMode];
+  const acquiredSerpUrls = [];
+  let apiCompleted = false;
+  let latestStatus = null;
 
+  // GIAI ĐOẠN 1: Fast API /images/kblob (lấy bcid thật từ ảnh nền Bing) + /rewardsapp/reportActivity
   try {
-    for (let idx = 0; idx < modesToRun.length; idx++) {
-      const currentMode = modesToRun[idx];
-      if (idx > 0) {
-        await chrome.tabs.update(createdTab.id, {
-          url: targetBingUrl,
-          active: true
-        });
+    const seedUrls = await getVisualSearchSeedUrls(imageUrlOverride);
+    const seenBcids = new Set();
+    let kblobAttempts = 0;
+    const maxKblobAttempts = 4;
+
+    for (const seedUrl of seedUrls) {
+      if (searchState.abortSignal || kblobAttempts >= maxKblobAttempts) {
+        break;
       }
-      await waitForTabLoad(createdTab.id, 15000);
-      await delay(2200);
+      try {
+        const cand = await acquireVisualSearchViaKblob(seedUrl);
+        if (!cand.ok || !cand.bcid || seenBcids.has(cand.bcid)) {
+          continue;
+        }
+        seenBcids.add(cand.bcid);
+        acquiredSerpUrls.push(cand.serpUrl);
+        kblobAttempts++;
 
-      await injectToast(
-        createdTab.id,
-        "📷 Đang bấm 'Search using an image' (" + (currentMode === "file" ? "File ảnh" : "Link ảnh") + ")...",
-        6000
-      ).catch(() => {});
+        console.log("[VisualSearch] 🚀 kblob #" + kblobAttempts + "/" + maxKblobAttempts + " lấy được bcid=" + cand.bcid + " → đang reportActivity...");
+        searchState.lastStatusText = "📷 Visual Search API (bcid " + kblobAttempts + "/" + maxKblobAttempts + ")...";
+        setTaskStatus("visualsearch", "running", "⏳ kblob " + kblobAttempts + "/" + maxKblobAttempts + "...");
 
-      const tabRes = await sendTabMessage(
-        createdTab.id,
-        {
-          action: "PERFORM_VISUAL_SEARCH",
-          mode: currentMode,
-          imageUrl: imageUrlOverride,
-          imageDataUrl: imageDataUrlOverride,
-          fileName: fileNameOverride
-        },
-        20000
-      );
+        const repRes = await reportBingSerpActivity({
+          query: cand.query,
+          searchUrl: cand.serpUrl,
+          form: cand.form || "SBIHMP",
+          bcid: cand.bcid,
+          cvid: cand.cvid
+        });
+        passes.push({
+          mode: "kblob_api",
+          attempt: kblobAttempts,
+          bcid: cand.bcid,
+          serpUrl: cand.serpUrl,
+          reportOk: repRes.ok,
+          reportStatus: repRes.status
+        });
 
-      let finalTabUrl = "";
-      let navigatedToVisualSearch = false;
-      for (let w = 0; w < 16; w++) {
-        await delay(500);
-        try {
-          const tInfo = await chrome.tabs.get(createdTab.id);
-          finalTabUrl = tInfo?.url || "";
-          if (
-            (finalTabUrl.includes("/images/search") || finalTabUrl.includes("bcid=") || finalTabUrl.includes("FORM=SBI")) &&
-            tInfo.status === "complete"
-          ) {
-            navigatedToVisualSearch = true;
-            break;
-          }
-        } catch (err) {
+        await delay(3200);
+        if (searchState.abortSignal) {
           break;
         }
-      }
-
-      // PHƯƠNG ÁN DỰ PHÒNG: Nếu tương tác UI không kích hoạt chuyển trang, mở trực tiếp URL Visual Search của Bing
-      if (!navigatedToVisualSearch) {
-        console.log("[VisualSearch] ⚠️ Giao diện Bing không tự chuyển trang. Kích hoạt dự phòng: Điều hướng trực tiếp URL Visual Search...");
-        const fallbackTargetImg = imageUrlOverride || tabRes?.result?.targetUrl || "https://www.bing.com/th?id=OMR.VisualSearch.VNext.BackgroundImage.png&pid=Rewards";
-        const directVsUrl = "https://www.bing.com/images/search?view=detailv2&iss=sbi&features=vsstreak,vstooltip&form=ML2XES&sbisrc=UrlPaste&q=imgurl=" + encodeURIComponent(fallbackTargetImg);
-        try {
-          await injectToast(
-            createdTab.id,
-            "🚀 Đang mở trực tiếp trang Visual Search bằng link ảnh...",
-            4000
-          ).catch(() => {});
-          await chrome.tabs.update(createdTab.id, {
-            url: directVsUrl,
-            active: true
-          });
-          await waitForTabLoad(createdTab.id, 15000);
-          await delay(4500);
-          navigatedToVisualSearch = true;
-        } catch (fbErr) {
-          console.warn("[VisualSearch] Direct URL fallback lỗi:", fbErr.message);
+        const checkStatus = await fetchVisualSearchStreakStatus();
+        latestStatus = checkStatus;
+        if (
+          checkStatus.isCurrentDayCompleted ||
+          (checkStatus.activitiesCompleted >= checkStatus.activitiesTotal && checkStatus.activitiesCompleted > 0)
+        ) {
+          apiCompleted = true;
+          console.log("[VisualSearch] 🎉 Hoàn tất Visual Search siêu tốc qua /images/kblob ở lượt #" + kblobAttempts + " (bcid=" + cand.bcid + ")!");
+          break;
         }
+      } catch (kErr) {
+        console.warn("[VisualSearch] ⚠️ kblob attempt lỗi:", kErr.message);
       }
+    }
+  } catch (apiPhaseErr) {
+    console.warn("[VisualSearch] ⚠️ Giai đoạn kblob API lỗi:", apiPhaseErr.message);
+  }
 
-      if (navigatedToVisualSearch) {
+  let createdTab = null;
+
+  // GIAI ĐOẠN 2 (DỰ PHÒNG): Nếu API kblob chưa nhảy streak (tài khoản yêu cầu client JS telemetry), mở tab thật với bcid thật / UI click
+  if (!apiCompleted && !searchState.abortSignal) {
+    console.log("[VisualSearch] 🔄 Chuyển sang chế độ dự phòng Tab trình duyệt (kết hợp bcid thật + UI)...");
+    const targetBingUrl = beforeStatus.destinationUrl || "https://www.bing.com/?features=vsstreak,vstooltip&form=ML2XES";
+    createdTab = await chrome.tabs.create({
+      url: acquiredSerpUrls[0] || targetBingUrl,
+      active: true
+    });
+
+    try {
+      if (acquiredSerpUrls[0]) {
+        await waitForTabLoad(createdTab.id, 15000);
         await injectToast(
           createdTab.id,
-          "✅ Đã tìm kiếm bằng hình ảnh! Đang chờ Microsoft Rewards cộng điểm...",
+          "📷 Đang nạp kết quả Visual Search (bcid thật) chờ cộng điểm...",
           4500
         ).catch(() => {});
         await delay(4500);
-      } else {
-        await delay(3000);
+        const tabBcidStatus = await fetchVisualSearchStreakStatus();
+        latestStatus = tabBcidStatus;
+        if (
+          tabBcidStatus.isCurrentDayCompleted ||
+          (tabBcidStatus.activitiesCompleted >= tabBcidStatus.activitiesTotal && tabBcidStatus.activitiesCompleted > 0)
+        ) {
+          apiCompleted = true;
+          passes.push({
+            mode: "bcid_tab",
+            serpUrl: acquiredSerpUrls[0],
+            completed: true
+          });
+        }
       }
 
+      if (!apiCompleted && !searchState.abortSignal) {
+        const primaryMode = modeOverride === "file" ? "file" : "url";
+        const secondaryMode = primaryMode === "url" ? "file" : "url";
+        const modesToRun = options.bothModes ? ["url", "file"] : [primaryMode];
+
+        for (let idx = 0; idx < modesToRun.length; idx++) {
+          if (searchState.abortSignal) {
+            break;
+          }
+          const currentMode = modesToRun[idx];
+          await chrome.tabs.update(createdTab.id, {
+            url: targetBingUrl,
+            active: true
+          });
+          await waitForTabLoad(createdTab.id, 15000);
+          await delay(2000);
+
+          await injectToast(
+            createdTab.id,
+            "📷 Đang bấm 'Search using an image' (" + (currentMode === "file" ? "File ảnh" : "Link ảnh") + ")...",
+            6000
+          ).catch(() => {});
+
+          const tabRes = await sendTabMessage(
+            createdTab.id,
+            {
+              action: "PERFORM_VISUAL_SEARCH",
+              mode: currentMode,
+              imageUrl: imageUrlOverride,
+              imageDataUrl: imageDataUrlOverride,
+              fileName: fileNameOverride
+            },
+            20000
+          );
+
+          let finalTabUrl = "";
+          let navigatedToVisualSearch = false;
+          for (let w = 0; w < 16; w++) {
+            await delay(500);
+            try {
+              const tInfo = await chrome.tabs.get(createdTab.id);
+              finalTabUrl = tInfo?.url || "";
+              if (
+                (finalTabUrl.includes("/images/search") || finalTabUrl.includes("bcid=") || finalTabUrl.includes("FORM=SBI")) &&
+                tInfo.status === "complete"
+              ) {
+                navigatedToVisualSearch = true;
+                break;
+              }
+            } catch (err) {
+              break;
+            }
+          }
+
+          if (!navigatedToVisualSearch && acquiredSerpUrls.length > 0) {
+            const fallbackBcidUrl = acquiredSerpUrls[idx % acquiredSerpUrls.length];
+            await chrome.tabs.update(createdTab.id, {
+              url: fallbackBcidUrl,
+              active: true
+            }).catch(() => {});
+            await waitForTabLoad(createdTab.id, 15000);
+            navigatedToVisualSearch = true;
+          }
+
+          await delay(4500);
+          passes.push({
+            mode: currentMode,
+            contentResponse: tabRes,
+            navigatedToVisualSearch,
+            finalTabUrl
+          });
+
+          const midStatus = await fetchVisualSearchStreakStatus();
+          latestStatus = midStatus;
+          if (midStatus.isCurrentDayCompleted) {
+            console.log("[VisualSearch] 🎉 Hoàn tất streak Visual Search ở lượt UI " + (idx + 1) + " (" + currentMode + ")!");
+            break;
+          }
+          if (!options.bothModes && idx === 0 && !midStatus.isCurrentDayCompleted && modesToRun.length === 1) {
+            modesToRun.push(secondaryMode);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("[VisualSearch] ⚠️ Lỗi khi thao tác Visual Search Tab:", err.message);
       passes.push({
-        mode: currentMode,
-        contentResponse: tabRes,
-        navigatedToVisualSearch,
-        finalTabUrl
+        error: err.message
       });
-
-      const midStatus = await fetchVisualSearchStreakStatus();
-      if (midStatus.isCurrentDayCompleted) {
-        console.log("[VisualSearch] 🎉 Hoàn tất streak Visual Search ở lượt " + (idx + 1) + " (" + currentMode + ")!");
-        break;
-      }
-      if (!options.bothModes && idx === 0 && !midStatus.isCurrentDayCompleted && modesToRun.length === 1) {
-        console.log("[VisualSearch] 🔄 Lượt 1 (" + currentMode + ") chưa thấy hoàn thành streak, thử thêm phương thức (" + secondaryMode + ")...");
-        modesToRun.push(secondaryMode);
-      }
     }
-  } catch (err) {
-    console.warn("[VisualSearch] ⚠️ Lỗi khi thao tác Visual Search:", err.message);
-    passes.push({
-      error: err.message
-    });
   }
 
-  const afterStatus = await fetchVisualSearchStreakStatus();
+  const afterStatus = latestStatus || (await fetchVisualSearchStreakStatus());
   const isComplete = Boolean(
     afterStatus.isCurrentDayCompleted ||
     (afterStatus.activitiesCompleted >= afterStatus.activitiesTotal && afterStatus.activitiesCompleted > 0)
@@ -5654,18 +7270,30 @@ async function doVisualSearch(options = {}) {
   const ptsText = pointsDiff > 0 ? " (+" + pointsDiff + " điểm)" : "";
   const statusMsg = isComplete
     ? "🎉 Visual Search hoàn tất! Tiến độ Earn: " + progressStr + " | Ngày streak: " + afterStatus.completedDays + "/7" + ptsText + " (Tổng: " + (afterStatus.availablePoints ?? "?") + " pts)"
-    : "⚠️ Visual Search chưa nhận được điểm (Earn: " + progressStr + "). Cần thử lại hoặc tự chạy bằng tay!";
+    : "⚠️ Visual Search chưa nhận được điểm (Earn: " + progressStr + "). Cần thử lại!";
+
+  if (createdTab?.id) {
+    if (!keepTabOpen) {
+      try {
+        await chrome.tabs.update(createdTab.id, {
+          url: "https://rewards.bing.com/earn",
+          active: true
+        });
+        await waitForTabLoad(createdTab.id, 15000);
+        await delay(1200);
+      } catch (err) {}
+      await injectToast(createdTab.id, statusMsg, 6500).catch(() => {});
+    } else {
+      await injectToast(createdTab.id, statusMsg, 3000).catch(() => {});
+      await delay(1500);
+      chrome.tabs.remove(createdTab.id).catch(() => {});
+    }
+  } else {
+    const toastTabId = await findToastTab();
+    await injectToast(toastTabId, statusMsg, 5500).catch(() => {});
+  }
 
   if (!keepTabOpen) {
-    try {
-      await chrome.tabs.update(createdTab.id, {
-        url: "https://rewards.bing.com/earn",
-        active: true
-      });
-      await waitForTabLoad(createdTab.id, 15000);
-      await delay(1500);
-    } catch (err) {}
-    await injectToast(createdTab.id, statusMsg, 8000).catch(() => {});
     try {
       chrome.notifications.create({
         type: "basic",
@@ -5674,12 +7302,6 @@ async function doVisualSearch(options = {}) {
         message: statusMsg
       });
     } catch (e) {}
-  } else {
-    await injectToast(createdTab.id, statusMsg, 3500).catch(() => {});
-    await delay(2000);
-    try {
-      await chrome.tabs.remove(createdTab.id);
-    } catch (err) {}
   }
 
   return {
@@ -5892,6 +7514,64 @@ async function fetchRewardsQuickOverview(force = false) {
       setTaskStatus("claim", "idle", "0đ chờ nhận", false);
     }
 
+    // Overview cho Explore on Bing
+    if (searchState.taskStatuses.explore?.state === "idle") {
+      const exploreMap = new Map();
+      const collectEx = (raw, force) => {
+        if (!raw) return;
+        const oid = String(raw.offerId || raw.name || "").trim();
+        if (!oid) return;
+        if (!force && !isExploreOnBingOffer(raw)) return;
+        const prev = exploreMap.get(oid) || {};
+        exploreMap.set(oid, {
+          isCompleted: Boolean(prev.isCompleted || raw.isCompleted || raw.complete || raw.isRewardable === false),
+          isLocked: Boolean(raw.isLocked || raw.exclusiveLockedFeatureStatus === "locked")
+        });
+      };
+      if (Array.isArray(vm?.flyoutResult?.exploreOnBingPromotions)) {
+        vm.flyoutResult.exploreOnBingPromotions.forEach(p => collectEx(p, true));
+      }
+      if (Array.isArray(vm?.flyoutResult?.morePromotions)) {
+        vm.flyoutResult.morePromotions.forEach(p => collectEx(p, false));
+      }
+      if (earnRsc) {
+        extractAllJsonObjectsContaining(earnRsc, "\"offerId\"").forEach(o => collectEx(o, false));
+      }
+      const exList = Array.from(exploreMap.values());
+      if (exList.length > 0) {
+        const pendingEx = exList.filter(x => !x.isCompleted && !x.isLocked).length;
+        const doneEx = exList.filter(x => x.isCompleted).length;
+        if (pendingEx === 0 && doneEx > 0) {
+          setTaskStatus("explore", "done", "✅ " + doneEx + "/" + exList.length + " thẻ", false);
+        } else if (pendingEx > 0) {
+          setTaskStatus("explore", "idle", "Còn " + pendingEx + "/" + exList.length + " thẻ", false);
+        }
+      } else {
+        setTaskStatus("explore", "idle", "Không có thẻ", false);
+      }
+    }
+
+    // Overview cho Streak Protection & Perk
+    if (earnRsc && searchState.taskStatuses.streakperk?.state === "idle") {
+      const spInfo = parseStreakProtectionFromRsc(earnRsc);
+      const perksInfo = detectSearchMultiplierPerks(earnRsc, null);
+      const pendingPerk = perksInfo.find(p => !p.isCompleted);
+      const activePerk = perksInfo.find(p => p.isCompleted);
+      const pSuffix = activePerk ? " · ⚡" + activePerk.multiplier + "x" : "";
+      if (pendingPerk) {
+        setTaskStatus("streakperk", "warn", "⚡ Có Perk " + pendingPerk.multiplier + "x chờ bật", false);
+      } else if (spInfo) {
+        const dStr = spInfo.remainingDays !== null ? spInfo.remainingDays + "d" : "?d";
+        if (spInfo.isProtectionOn) {
+          setTaskStatus("streakperk", "done", "✅ BV BẬT (" + dStr + ")" + pSuffix, false);
+        } else if (spInfo.remainingDays !== null && spInfo.remainingDays > 0) {
+          setTaskStatus("streakperk", "warn", "⚠️ BV TẮT (" + dStr + ")", false);
+        } else {
+          setTaskStatus("streakperk", "idle", "BV Tắt (0d)" + pSuffix, false);
+        }
+      }
+    }
+
     broadcastStatus();
   } catch (err) {
     console.warn("[BingAutoSearch] ⚠️ Quick overview sync error:", err.message);
@@ -5957,12 +7637,14 @@ async function runStandaloneCheckIn() {
       };
     }
     if (res?.success) {
-      const label = res.earnedPoints > 0 ? "✅ +" + res.earnedPoints + "đ" : "✅ Đã điểm danh";
+      const label = res.earnedPoints > 0
+        ? "✅ +" + res.earnedPoints + "đ" + (res.appPromoPoints > 0 ? " (💎+" + res.appPromoPoints + ")" : "")
+        : "✅ Đã điểm danh";
       setTaskStatus("checkin", "done", label);
       const toastTabId = await findToastTab();
       const msg = res.earnedPoints > 0
-        ? "📅 Check-In thành công! +" + res.earnedPoints + " điểm"
-        : "📅 Hôm nay tài khoản đã Check-In rồi!";
+        ? "📅 Check-In SAIOS thành công! +" + res.earnedPoints + " điểm" + (res.appPromoPoints > 0 ? " (gồm +" + res.appPromoPoints + "đ thẻ App)" : "")
+        : "📅 Hôm nay tài khoản đã Check-In rồi (SAIOS)!";
       await injectToast(toastTabId, msg, 4000).catch(() => {});
       return {
         success: true,
@@ -6012,11 +7694,14 @@ async function runStandaloneReadToEarn() {
       };
     }
     if (res?.success) {
-      const label = res.earnedPoints > 0 ? "✅ +" + res.earnedPoints + "đ (" + res.articlesRead + " bài)" : "✅ Đã đọc đủ";
+      const progStr = res.pointMax ? (res.pointProgress + "/" + res.pointMax + "đ") : "Đã đọc đủ";
+      const label = res.earnedPoints > 0
+        ? "✅ +" + res.earnedPoints + "đ (" + progStr + ")"
+        : "✅ " + progStr;
       setTaskStatus("readtoearn", "done", label);
       const msg = res.earnedPoints > 0
-        ? "📰 Đọc báo hoàn tất! +" + res.earnedPoints + " điểm (" + res.articlesRead + " bài)"
-        : "📰 Hôm nay đã đọc tối đa số bài báo nhận điểm!";
+        ? "📰 Đọc báo hoàn tất! +" + res.earnedPoints + " điểm (Tiến độ: " + progStr + ")"
+        : "📰 Hôm nay đã đạt tối đa điểm đọc báo (" + progStr + ")!";
       await injectToast(toastTabId, msg, 4500).catch(() => {});
       return {
         success: true,
@@ -6187,6 +7872,62 @@ async function runStandaloneClaimPoints() {
   });
 }
 
+async function runStandaloneExploreBing() {
+  return runStandaloneTaskWrapper("explore", "explore", async () => {
+    setTaskStatus("explore", "running", "⏳ Đang quét thẻ...");
+    const res = await doExploreOnBingTask({ keepTabOpen: false });
+    if (res?.status === "ABORTED" || searchState.abortSignal) {
+      setTaskStatus("explore", "idle", "⏹ Đã dừng");
+      return {
+        success: false,
+        aborted: true,
+        message: "Đã dừng Explore on Bing"
+      };
+    }
+    if (res?.status === "OK") {
+      setTaskStatus("explore", "done", res.summaryText || "✅ Đã xong");
+      return {
+        success: true,
+        completed: res.completed || 0,
+        earnedPoints: res.earnedPoints || 0,
+        message: res.message || "Đã hoàn thành Explore on Bing!"
+      };
+    }
+    setTaskStatus("explore", "error", "❌ " + (res?.status || "Lỗi Explore"));
+    return {
+      success: false,
+      message: "Explore on Bing lỗi: " + (res?.status || "Không xác định")
+    };
+  });
+}
+
+async function runStandaloneStreakPerk() {
+  return runStandaloneTaskWrapper("streakperk", "streakperk", async () => {
+    setTaskStatus("streakperk", "running", "⏳ Đang kiểm tra...");
+    const res = await doStreakProtectionAndPerkTask();
+    if (searchState.abortSignal) {
+      setTaskStatus("streakperk", "idle", "⏹ Đã dừng");
+      return {
+        success: false,
+        aborted: true,
+        message: "Đã dừng kiểm tra Bảo vệ Streak"
+      };
+    }
+    if (res?.status === "OK") {
+      setTaskStatus("streakperk", res.stateBadge || "done", res.summaryText || "✅ Đã kiểm tra");
+      return {
+        success: true,
+        message: res.message || "Đã kiểm tra Bảo vệ Streak & Perk!"
+      };
+    }
+    setTaskStatus("streakperk", "error", "❌ Lỗi kiểm tra");
+    return {
+      success: false,
+      message: "Không kiểm tra được Bảo vệ Streak / Perk"
+    };
+  });
+}
+
 chrome.runtime.onMessage.addListener((item, index, sendResponse) => {
   switch (item.type) {
     case "START_SEARCH":
@@ -6292,6 +8033,18 @@ chrome.runtime.onMessage.addListener((item, index, sendResponse) => {
       return true;
     case "DO_QUESTS":
       runStandaloneQuests().then(res => sendResponse(res)).catch(err => sendResponse({
+        success: false,
+        message: err.message
+      }));
+      return true;
+    case "DO_EXPLORE_BING":
+      runStandaloneExploreBing().then(res => sendResponse(res)).catch(err => sendResponse({
+        success: false,
+        message: err.message
+      }));
+      return true;
+    case "DO_STREAK_PERK":
+      runStandaloneStreakPerk().then(res => sendResponse(res)).catch(err => sendResponse({
         success: false,
         message: err.message
       }));

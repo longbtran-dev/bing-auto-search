@@ -513,6 +513,8 @@ body {
 /* Feature toggle colors */
 .opt-btn.active[data-daily="on"],
 .opt-btn.active[data-quest="on"],
+.opt-btn.active[data-explore="on"],
+.opt-btn.active[data-streakperk="on"],
 .opt-btn.active[data-visual="on"],
 .opt-btn.active[data-checkin="on"],
 .opt-btn.active[data-readnews="on"] {
@@ -522,6 +524,8 @@ body {
 
 .opt-btn.active[data-daily="off"],
 .opt-btn.active[data-quest="off"],
+.opt-btn.active[data-explore="off"],
+.opt-btn.active[data-streakperk="off"],
 .opt-btn.active[data-visual="off"],
 .opt-btn.active[data-checkin="off"],
 .opt-btn.active[data-readnews="off"] {

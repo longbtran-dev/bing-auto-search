@@ -19,7 +19,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnReadToEarn = document.getElementById("btnReadToEarn");
   const btnDailySet = document.getElementById("btnDailySet");
   const btnQuest = document.getElementById("btnQuest");
+  const btnExploreBing = document.getElementById("btnExploreBing");
   const btnVisualSearch = document.getElementById("btnVisualSearch");
+  const btnStreakPerk = document.getElementById("btnStreakPerk");
   const btnClaimPoints = document.getElementById("btnClaimPoints");
   const btnSearchPc = document.getElementById("btnSearchPc");
   const btnSearchMobile = document.getElementById("btnSearchMobile");
@@ -57,6 +59,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const questBtns = document.querySelectorAll("[data-quest]");
   let currentQuest = "on";
+
+  const exploreBtns = document.querySelectorAll("[data-explore]");
+  let currentExploreBing = "on";
+
+  const streakPerkBtns = document.querySelectorAll("[data-streakperk]");
+  let currentStreakPerk = "on";
 
   const visualBtns = document.querySelectorAll("[data-visual]");
   let currentVisualSearch = "on";
@@ -195,6 +203,8 @@ document.addEventListener("DOMContentLoaded", () => {
       setTabModeUI(state.settings.tabActive === false ? "background" : "active");
       setDailySetUI(state.settings.autoDailySet !== false ? "on" : "off");
       setQuestUI(state.settings.autoQuest !== false ? "on" : "off");
+      setExploreBingUI(state.settings.autoExploreBing !== false ? "on" : "off");
+      setStreakPerkUI(state.settings.autoStreakPerk !== false ? "on" : "off");
       setVisualSearchUI(state.settings.autoVisualSearch !== false ? "on" : "off");
       setCheckInUI(state.settings.enableCheckIn !== false ? "on" : "off");
       setReadNewsUI(state.settings.enableReadToEarn !== false ? "on" : "off");
@@ -276,6 +286,8 @@ document.addEventListener("DOMContentLoaded", () => {
         readtoearn: "📰 Đọc báo",
         dailyset: "🎁 Daily Set",
         quest: "🎯 Quest",
+        explore: "🧭 Explore",
+        streakperk: "🛡️ Bảo vệ",
         visualsearch: "📷 Visual",
         claim: "💰 Claim",
         mobile: "📱 Mobile",
@@ -330,6 +342,12 @@ document.addEventListener("DOMContentLoaded", () => {
       btn.disabled = disabled;
     });
     questBtns.forEach(btn => {
+      btn.disabled = disabled;
+    });
+    exploreBtns.forEach(btn => {
+      btn.disabled = disabled;
+    });
+    streakPerkBtns.forEach(btn => {
       btn.disabled = disabled;
     });
     visualBtns.forEach(btn => {
@@ -390,6 +408,8 @@ document.addEventListener("DOMContentLoaded", () => {
       tabActive: currentTabMode === "active",
       autoDailySet: currentDailySet === "on",
       autoQuest: currentQuest === "on",
+      autoExploreBing: currentExploreBing === "on",
+      autoStreakPerk: currentStreakPerk === "on",
       autoVisualSearch: currentVisualSearch === "on",
       farmMode: currentFarmMode === "on",
       clickResult: currentClickResult === "on",
@@ -495,7 +515,7 @@ document.addEventListener("DOMContentLoaded", () => {
     btnCheckIn.addEventListener("click", () => {
       triggerStandaloneAction(
         { type: "DO_CHECK_IN" },
-        "📅 Đang chạy Check-In..."
+        "📅 Đang chạy Check-In (SAIOS) & quét thẻ App..."
       );
     });
   }
@@ -504,7 +524,7 @@ document.addEventListener("DOMContentLoaded", () => {
     btnReadToEarn.addEventListener("click", () => {
       triggerStandaloneAction(
         { type: "DO_READ_TO_EARN" },
-        "📰 Đang chạy Đọc báo (10 bài)..."
+        "📰 Đang kiểm tra & đọc báo đủ quota ngày..."
       );
     });
   }
@@ -523,6 +543,24 @@ document.addEventListener("DOMContentLoaded", () => {
       triggerStandaloneAction(
         { type: "DO_QUESTS" },
         "🎯 Đang quét & làm các mốc Quest..."
+      );
+    });
+  }
+
+  if (btnExploreBing) {
+    btnExploreBing.addEventListener("click", () => {
+      triggerStandaloneAction(
+        { type: "DO_EXPLORE_BING" },
+        "🧭 Đang kích hoạt & tìm kiếm chủ đề Explore on Bing..."
+      );
+    });
+  }
+
+  if (btnStreakPerk) {
+    btnStreakPerk.addEventListener("click", () => {
+      triggerStandaloneAction(
+        { type: "DO_STREAK_PERK" },
+        "🛡️ Đang kiểm tra Bảo vệ Streak & Perk x2 Search..."
       );
     });
   }
@@ -682,6 +720,34 @@ document.addEventListener("DOMContentLoaded", () => {
       setQuestUI(btn.dataset.quest);
       saveSettingsToBg();
       showToast(btn.dataset.quest === "on" ? "🎯 Bật tự làm Quest" : "❌ Bỏ qua Quest khi chạy tất cả");
+    });
+  });
+
+  function setExploreBingUI(val) {
+    currentExploreBing = val;
+    exploreBtns.forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.explore === val);
+    });
+  }
+  exploreBtns.forEach(btn => {
+    btn.addEventListener("click", () => {
+      setExploreBingUI(btn.dataset.explore);
+      saveSettingsToBg();
+      showToast(btn.dataset.explore === "on" ? "🧭 Bật tự làm Explore on Bing" : "❌ Bỏ qua Explore on Bing khi chạy tất cả");
+    });
+  });
+
+  function setStreakPerkUI(val) {
+    currentStreakPerk = val;
+    streakPerkBtns.forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.streakperk === val);
+    });
+  }
+  streakPerkBtns.forEach(btn => {
+    btn.addEventListener("click", () => {
+      setStreakPerkUI(btn.dataset.streakperk);
+      saveSettingsToBg();
+      showToast(btn.dataset.streakperk === "on" ? "🛡️ Tự động bật Bảo vệ Streak & Perk x2" : "❌ Bỏ qua kiểm tra Streak & Perk");
     });
   });
 
