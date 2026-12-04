@@ -116,8 +116,9 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 13px 16px 11px;
-    background: rgba(6, 7, 11, 0.76);
+    gap: 10px;
+    padding: 10px 14px 9px;
+    background: rgba(6, 7, 11, 0.82);
     backdrop-filter: blur(14px);
     border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
@@ -138,9 +139,9 @@ body {
 }
 
 .logo-icon {
-    width: 34px;
-    height: 34px;
-    border-radius: 9.5px;
+    width: 30px;
+    height: 30px;
+    border-radius: 8.5px;
     overflow: hidden;
     background: #0d0f17;
 }
@@ -165,9 +166,10 @@ body {
 }
 
 .app-title {
-    font-size: 14px;
+    font-size: 13.5px;
     font-weight: 650;
     letter-spacing: -0.025em;
+    white-space: nowrap;
     background: linear-gradient(180deg, #ffffff 15%, #b8c2db 100%);
     -webkit-background-clip: text;
     background-clip: text;
@@ -178,6 +180,7 @@ body {
     font-family: var(--font-mono);
     font-size: 9.5px;
     font-weight: 600;
+    white-space: nowrap;
     color: #a5b4fc;
     background: rgba(99, 102, 241, 0.14);
     border: 1px solid rgba(129, 140, 248, 0.28);
@@ -187,9 +190,10 @@ body {
 }
 
 .app-subtitle {
-    font-size: 11px;
+    font-size: 10.5px;
     color: var(--text-muted);
     letter-spacing: -0.005em;
+    white-space: nowrap;
 }
 
 .status-badge {
@@ -241,17 +245,17 @@ body {
 
 /* ============ DOUBLE-BEZEL HERO TELEMETRY CARD ============ */
 .hero-shell {
-    margin: 10px 14px 0;
-    padding: 3px;
-    border-radius: 15px;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 100%);
+    margin: 8px 12px 0;
+    padding: 2.5px;
+    border-radius: 14px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.015) 100%);
     border: 1px solid rgba(255, 255, 255, 0.06);
-    box-shadow: 0 10px 28px -10px rgba(0, 0, 0, 0.75);
+    box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.75);
 }
 
 .hero-card {
-    padding: 12px 13px;
-    border-radius: 12px;
+    padding: 10px 12px;
+    border-radius: 11.5px;
     background:
         radial-gradient(220px circle at 85% 0%, rgba(99, 102, 241, 0.16), transparent 70%),
         linear-gradient(180deg, #131621 0%, #0c0e15 100%);
@@ -259,49 +263,58 @@ body {
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6.5px;
 }
 
 .progress-info {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
+    flex-wrap: nowrap;
 }
 
 .progress-left {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
+    min-width: 0;
+    flex-shrink: 0;
 }
 
 .progress-label {
     font-size: 11.5px;
     font-weight: 500;
     color: var(--text-secondary);
+    white-space: nowrap;
 }
 
 .mode-pill-mini {
     font-size: 10px;
-    font-weight: 500;
+    font-weight: 600;
     color: #93c5fd;
-    background: rgba(59, 130, 246, 0.12);
-    border: 1px solid rgba(96, 165, 250, 0.24);
+    background: rgba(59, 130, 246, 0.13);
+    border: 1px solid rgba(96, 165, 250, 0.26);
     border-radius: 999px;
-    padding: 1px 7px;
+    padding: 1.5px 7px;
+    white-space: nowrap;
 }
 
 .progress-metrics {
     display: flex;
     align-items: center;
     gap: 6px;
+    flex-shrink: 0;
+    white-space: nowrap;
 }
 
 .progress-count {
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
     color: #ffffff;
     letter-spacing: -0.02em;
+    white-space: nowrap;
 }
 
 .percent-pill {
@@ -313,15 +326,14 @@ body {
     border: 1px solid rgba(129, 140, 248, 0.3);
     border-radius: 5px;
     padding: 1px 5px;
+    white-space: nowrap;
 }
 
 .progress-bar {
     width: 100%;
-    height: 6px;
+    height: 5px;
     background: rgba(255, 255, 255, 0.06);
     border-radius: 999px;
-    padding: 1px;
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
     overflow: hidden;
 }
 
@@ -338,19 +350,28 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
     font-size: 10.5px;
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
+}
+
+.eta-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 #progressETA {
     font-family: var(--font-mono);
     font-size: 10.5px;
     color: var(--text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .hero-cta-wrap {
-    margin-top: 2px;
+    margin-top: 1px;
 }
 
 /* Primary Flagship Button */
@@ -361,14 +382,15 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 38px;
-    padding: 0 11px 0 7px;
-    border-radius: 9px;
+    height: 35px;
+    padding: 0 11px 0 6px;
+    border-radius: 8.5px;
     font-family: var(--font-sans);
     font-size: 12.5px;
     font-weight: 600;
     letter-spacing: -0.01em;
     cursor: pointer;
+    white-space: nowrap;
     transition: all var(--transition);
 }
 
@@ -450,11 +472,11 @@ body {
 }
 
 .live-task-banner {
-    padding: 7px 10px;
-    border-radius: 8px;
-    background: rgba(99, 102, 241, 0.13);
-    border: 1px solid rgba(129, 140, 248, 0.32);
-    color: #dbeafe;
+    padding: 5.5px 9px;
+    border-radius: 7px;
+    background: rgba(99, 102, 241, 0.14);
+    border: 1px solid rgba(129, 140, 248, 0.34);
+    color: #e0e7ff;
     font-size: 11px;
     font-weight: 500;
     white-space: nowrap;
@@ -497,11 +519,11 @@ body {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 4px;
-    margin: 10px 14px 2px;
-    padding: 3.5px;
+    margin: 7px 12px 1px;
+    padding: 3px;
     background: rgba(12, 14, 21, 0.9);
     border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 10px;
+    border-radius: 9px;
     box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
 }
 
@@ -510,9 +532,9 @@ body {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: 28px;
+    height: 26px;
     border: 1px solid transparent;
-    border-radius: 7px;
+    border-radius: 6.5px;
     background: transparent;
     color: var(--text-muted);
     font-family: var(--font-sans);
@@ -544,10 +566,10 @@ body {
 
 /* ============ 10 BENTO 1-CLICK TASK CARDS WITH CURSOR SPOTLIGHT ============ */
 .quick-actions-section {
-    padding: 8px 14px 10px;
+    padding: 6px 12px 7px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
 }
 
 .quick-header {
@@ -595,7 +617,7 @@ body {
 .quick-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 7px;
+    gap: 6px;
 }
 
 .task-btn {
@@ -604,9 +626,9 @@ body {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 9px;
-    padding: 8.5px 10px;
-    border-radius: 11px;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 10px;
     background:
         radial-gradient(130px circle at var(--mx) var(--my), rgba(129, 140, 248, 0.14), transparent 70%),
         linear-gradient(180deg, rgba(24, 27, 38, 0.88) 0%, rgba(14, 16, 24, 0.92) 100%);
@@ -619,12 +641,12 @@ body {
     text-align: left;
     cursor: pointer;
     overflow: hidden;
-    transition: transform var(--transition), border-color var(--transition), box-shadow var(--transition);
+    transition: transform var(--transition), border-color var(--transition), box-shadow var(--transition), opacity var(--transition);
 }
 
 .task-btn:hover:not(:disabled) {
     border-color: rgba(165, 180, 252, 0.34);
-    transform: translateY(-1.5px);
+    transform: translateY(-1px);
     box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.13),
         0 8px 18px -6px rgba(0, 0, 0, 0.75);
@@ -635,15 +657,21 @@ body {
 }
 
 .task-btn:disabled {
-    opacity: 0.45;
+    opacity: 0.68;
     cursor: not-allowed;
+}
+
+.task-btn.state-done:disabled,
+.task-btn.state-error:disabled,
+.task-btn.state-warn:disabled {
+    opacity: 0.88;
 }
 
 /* Jewel-Tinted Squircle Icon Boxes */
 .task-icon-box {
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
+    width: 28px;
+    height: 28px;
+    border-radius: 7.5px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -831,12 +859,12 @@ body {
 
 /* ============ TELEMETRY METRICS STRIP ============ */
 .stats-section {
-    margin: 0 14px 11px;
+    margin: 0 12px 9px;
     display: grid;
     grid-template-columns: 1fr 1fr;
     background: linear-gradient(180deg, rgba(20, 23, 33, 0.85) 0%, rgba(13, 15, 22, 0.9) 100%);
     border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 10px;
+    border-radius: 9px;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
     overflow: hidden;
 }
@@ -845,7 +873,7 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 8.5px 12px;
+    padding: 7px 11px;
 }
 
 .stat-card + .stat-card {
@@ -919,11 +947,17 @@ body {
     font-size: 12px;
     font-weight: 500;
     color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .setting-desc {
     font-size: 10.5px;
     color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .setting-control {

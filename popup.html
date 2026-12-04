@@ -41,8 +41,8 @@
             <div class="hero-card">
                 <div class="progress-info">
                     <div class="progress-left">
-                        <span class="progress-label">Tiến trình phiên</span>
-                        <span class="mode-pill-mini" id="modeQuickHint">Chế độ: Desktop</span>
+                        <span class="progress-label">Tiến trình</span>
+                        <span class="mode-pill-mini" id="modeQuickHint">Desktop</span>
                     </div>
                     <div class="progress-metrics">
                         <span class="progress-count" id="progressCount">0 / 30</span>
@@ -55,7 +55,7 @@
                 </div>
 
                 <div class="progress-details">
-                    <span class="eta-label">Ước tính thời gian</span>
+                    <span class="eta-label" id="phaseSubHint">Sẵn sàng khởi chạy</span>
                     <span id="progressETA">--</span>
                 </div>
 
@@ -79,7 +79,7 @@
                                     <rect x="3.5" y="3.5" width="9" height="9" rx="1.8" fill="currentColor" />
                                 </svg>
                             </span>
-                            <span id="stopBtnLabel">Dừng tác vụ đang chạy</span>
+                            <span id="stopBtnLabel">Dừng phiên đang chạy</span>
                         </div>
                     </button>
                 </div>
@@ -266,14 +266,14 @@
                 </div>
             </div>
 
-            <!-- Telemetry Metrics Strip -->
+            <!-- Compact Single-Line Telemetry Strip -->
             <div class="stats-section">
                 <div class="stat-card">
-                    <span class="stat-label">Từ khóa đã dùng</span>
+                    <span class="stat-label">Đã dùng</span>
                     <span class="stat-value" id="usedKeywords">0</span>
                 </div>
                 <div class="stat-card">
-                    <span class="stat-label">Tổng kho tổ hợp</span>
+                    <span class="stat-label">Kho tổ hợp</span>
                     <span class="stat-value accent-val" id="totalKeywords">0</span>
                 </div>
             </div>
@@ -518,8 +518,8 @@
             </div>
         </section>
 
-        <!-- Footer -->
-        <footer class="footer">
+        <!-- Footer (Hidden in compact Actions view, shown in Settings) -->
+        <footer class="footer hidden" id="popupFooter">
             <span class="footer-brand">Bing Rewards Engine</span>
             <span id="keywordPoolInfo">Kho: đang tải...</span>
         </footer>

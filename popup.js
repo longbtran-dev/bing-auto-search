@@ -41,6 +41,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const modeBadge = document.getElementById("modeBadge");
   const modeBadgeText = document.getElementById("modeBadgeText");
   const modeQuickHint = document.getElementById("modeQuickHint");
+  const phaseSubHint = document.getElementById("phaseSubHint");
+  const popupFooter = document.getElementById("popupFooter");
   let currentMode = "desktop";
 
   const tabBtnActions = document.getElementById("tabBtnActions");
@@ -63,6 +65,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (panelSettings) {
       panelSettings.classList.toggle("hidden", !isSettings);
+    }
+    if (popupFooter) {
+      popupFooter.classList.toggle("hidden", !isSettings);
     }
   }
   if (tabBtnActions) {
@@ -230,24 +235,13 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (modeQuickHint) {
       const quickLabels = {
-        desktop: "Chế độ: Desktop",
-        mobile: "Chế độ: Mobile",
-        both: "Chế độ: PC + Mobile"
+        desktop: "PC",
+        mobile: "Mobile",
+        both: "PC + Mobile"
       };
-      modeQuickHint.textContent = quickLabels[mode] || "Chế độ: Desktop";
+      modeQuickHint.textContent = quickLabels[mode] || "PC";
     }
-    modeBadge.className = "mode-badge";
-    if (mode === "desktop") {
-      modeBadge.classList.add("hidden");
-    } else if (mode === "mobile") {
-      modeBadge.classList.remove("hidden");
-      modeBadge.classList.add("mode-mobile");
-      modeBadgeText.textContent = "Mobile · Giả lập iPhone Safari";
-    } else if (mode === "both") {
-      modeBadge.classList.remove("hidden");
-      modeBadge.classList.add("mode-both");
-      modeBadgeText.textContent = "Desktop → Mobile · Chuyển pha tự động";
-    }
+    modeBadge.className = "mode-badge hidden";
   }
 
   function ensureMinMaxOrder(minInput, maxInput) {
@@ -299,19 +293,32 @@ document.addEventListener("DOMContentLoaded", () => {
     const effectiveMode = state.activeSearchMode || state.settings?.searchMode || "desktop";
     const currentPhase = state.currentPhase || "desktop";
 
-    if (effectiveMode === "both" && state.isRunning) {
-      const phaseLabel = currentPhase === "desktop" ? "Desktop" : "Mobile";
+    const isSearchPhase = currentPhase === "desktop" || currentPhase === "mobile";
+
+    if (effectiveMode === "both" && state.isRunning && isSearchPhase) {
+      const phaseLabel = currentPhase === "desktop" ? "PC" : "Mobile";
       progressCount.textContent = phaseLabel + " " + currentSearch + " / " + totalSearches;
-      modeBadge.className = "mode-badge";
-      modeBadge.classList.remove("hidden");
-      if (currentPhase === "desktop") {
-        modeBadgeText.textContent = "Đang chạy Desktop · Mobile kế tiếp";
-      } else {
-        modeBadge.classList.add("mode-mobile");
-        modeBadgeText.textContent = "Đang chạy Mobile (Pha 2/2)";
-      }
     } else {
       progressCount.textContent = currentSearch + " / " + totalSearches;
+    }
+
+    // Không bao giờ hiển thị trùng 2 hộp trạng thái cùng lúc (modeBadge luôn ẩn để gọn thẻ Hero)
+    if (modeBadge) {
+      modeBadge.classList.add("hidden");
+    }
+
+    if (phaseSubHint) {
+      if (!isBusy) {
+        phaseSubHint.textContent = "Ước tính thời gian";
+      } else if (state.isRunning && !isSearchPhase) {
+        phaseSubHint.textContent = "Đang làm nhiệm vụ phụ trước Search";
+      } else if (effectiveMode === "both" && state.isRunning && currentPhase === "desktop") {
+        phaseSubHint.textContent = "Pha 1/2: PC → Mobile kế tiếp";
+      } else if (effectiveMode === "both" && state.isRunning && currentPhase === "mobile") {
+        phaseSubHint.textContent = "Pha 2/2: Đang chạy Mobile";
+      } else {
+        phaseSubHint.textContent = "Thời gian còn lại";
+      }
     }
 
     const percent = totalSearches > 0 ? Math.min(100, Math.round((currentSearch / totalSearches) * 100)) : 0;
