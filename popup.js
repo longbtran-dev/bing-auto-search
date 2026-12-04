@@ -4,6 +4,13 @@ document.addEventListener("DOMContentLoaded", () => {
   const stopBtnLabel = document.getElementById("stopBtnLabel");
   const liveTaskBanner = document.getElementById("liveTaskBanner");
   const syncOverviewBtn = document.getElementById("syncOverviewBtn");
+  const openBreakdownBtn = document.getElementById("openBreakdownBtn");
+  if (openBreakdownBtn) {
+    openBreakdownBtn.addEventListener("click", () => {
+      const url = chrome.runtime.getURL("done.html?view=live&version=" + encodeURIComponent(chrome.runtime.getManifest().version || "2.4.0"));
+      chrome.tabs.create({ url, active: true });
+    });
+  }
   const resetBtn = document.getElementById("resetBtn");
   const clearCacheBtn = document.getElementById("clearCacheBtn");
   const statusBadge = document.getElementById("statusBadge");

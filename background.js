@@ -4759,7 +4759,6 @@ function extractAppCheckInPromoDetails(promo, tzName, cycleStartMs = 0, cycleEnd
       exists: false,
       isDone: false,
       doneByComplete: false,
-      doneByTime: false,
       dayNumber: 1,
       stepPoints: fallbackSchedule[0] || 5,
       schedule: fallbackSchedule,
@@ -4767,10 +4766,12 @@ function extractAppCheckInPromoDetails(promo, tzName, cycleStartMs = 0, cycleEnd
     };
   }
   const attrs = promo.attributes;
-  const doneByComplete = isAppPromoComplete(promo);
-  const lastUpdMs = Date.parse(attrs.last_updated || "");
-  const doneByTime = isTimestampTodayOrInCycle(lastUpdMs, tzName, cycleStartMs, cycleEndMs);
-  const isDone = Boolean(doneByComplete || doneByTime);
+  // LƯU Ý QUAN TRỌNG: Gamification_Sapphire_DailyCheckIn.attributes.last_updated trên /dapi/me
+  // luôn bị máy chủ Microsoft ghi đè bằng thời gian đọc hiện tại (KHÔNG phải thời điểm điểm danh).
+  // Tuyệt đối chỉ tin cờ complete === "true" (khi không bị ẩn hidden === "true")!
+  const isHiddenLegacy = String(attrs.hidden || "").trim().toLowerCase() === "true";
+  const doneByComplete = !isHiddenLegacy && isAppPromoComplete(promo);
+  const isDone = Boolean(doneByComplete);
 
   const dayEntries = [];
   for (const k of Object.keys(attrs)) {
@@ -4796,8 +4797,6 @@ function extractAppCheckInPromoDetails(promo, tzName, cycleStartMs = 0, cycleEnd
   if (isDone) {
     if (Number.isFinite(rawProg) && rawProg > 0) {
       dayNumber = ((rawProg - 1) % totalDays) + 1;
-    } else if (Number.isFinite(rawProg) && rawProg === 0 && doneByTime) {
-      dayNumber = totalDays;
     }
     const directProgPts = parseInt(attrs.pointprogress, 10);
     stepPoints = Number.isFinite(directProgPts) && directProgPts > 0
@@ -4811,10 +4810,9 @@ function extractAppCheckInPromoDetails(promo, tzName, cycleStartMs = 0, cycleEnd
   }
 
   return {
-    exists: true,
+    exists: !isHiddenLegacy,
     isDone,
     doneByComplete,
-    doneByTime,
     dayNumber,
     stepPoints,
     schedule,
@@ -4946,6 +4944,19 @@ function reconcileCheckInFromPointCounters({
     const vPts = Array.isArray(vsStreak.dailyPoints) ? (Number(vsStreak.dailyPoints[vIdx]) || 5) : 5;
     knownWebPoints += vPts;
   }
+  for (const extraPartner of ["edge", "outlook"]) {
+    const extSt = combinedRsc ? parsePartnerStreakFromRsc(combinedRsc, extraPartner) : null;
+    if (extSt?.isCurrentDayCompleted) {
+      const eIdx = Math.max(0, (extSt.completedDays || 1) - 1);
+      const ePts = Array.isArray(extSt.dailyPoints) ? (Number(extSt.dailyPoints[eIdx]) || 5) : 5;
+      knownWebPoints += ePts;
+    }
+  }
+  const dsetStreak = combinedRsc ? parsePartnerStreakFromRsc(combinedRsc, "dailyset") : null;
+  if (dsetStreak?.isCurrentDayCompleted && (dsetStreak.completedDays || 0) >= 7) {
+    const d7Pts = Array.isArray(dsetStreak.dailyPoints) ? (Number(dsetStreak.dailyPoints[6]) || 100) : 100;
+    if (d7Pts > 30) knownWebPoints += (d7Pts - 30);
+  }
 
   knownWebPoints += (Number(ledger?.quest?.points) || 0) + (Number(ledger?.claim?.points) || 0);
 
@@ -5055,12 +5066,8 @@ function evaluateCheckInMultiSource({
   const rscDone = Boolean(rscCheckIn && !rscCheckIn.isExpired && rscCheckIn.isCurrentDayCompleted);
   const ledgerDone = Boolean(ledger?.checkin?.verifiedAppDone);
 
-  // Only use point-math fallback if live App API did NOT explicitly report an uncompleted checkin promo
-  const appExplicitlyNotDone = Boolean(
-    (iosInfo?.exists && !iosInfo.isDone && (!andInfo?.exists || !andInfo.isDone)) ||
-    (!iosInfo && andInfo?.exists && !andInfo.isDone)
-  );
-  const pointRecon = !appExplicitlyNotDone
+  // Đối soát ngược bảng điểm khi web /earn bị trễ đồng bộ sau khi điểm danh trên điện thoại
+  const pointRecon = (!rscDone && !flyoutDone && !iosInfo?.isDone && !andInfo?.isDone && !ledgerDone)
     ? reconcileCheckInFromPointCounters({
         vm,
         combinedRsc,
@@ -5385,8 +5392,15 @@ async function doDailyCheckInAPI(existingToken) {
     syncAccountAndCycleContext(vm, earnRsc);
     const { cycleStartMs, cycleEndMs } = getCycleWindowFromRsc(earnRsc);
 
-    const profileCountry = String(saiosDash.data?.response?.country || saAndroidDash.data?.response?.country || "us").toLowerCase();
-    countryCode = ipCountry || profileCountry || "us";
+    // Ưu tiên country của chính hồ sơ Rewards để tránh lệch vùng IP/VPN khi gửi type=103
+    const profileCountry = String(
+      saiosDash.data?.response?.profile?.attributes?.country ||
+      saiosDash.data?.response?.country ||
+      saAndroidDash.data?.response?.profile?.attributes?.country ||
+      saAndroidDash.data?.response?.country ||
+      ""
+    ).trim().toLowerCase();
+    countryCode = profileCountry || ipCountry || "us";
     let beforeBalance = Number(saiosDash.data?.response?.balance ?? saAndroidDash.data?.response?.balance) || 0;
 
     const checkInPromo = findAppCheckInPromo(saiosDash);
@@ -5406,32 +5420,34 @@ async function doDailyCheckInAPI(existingToken) {
     );
     const rscPreDone = Boolean(rscCheckIn && !rscCheckIn.isExpired && rscCheckIn.isCurrentDayCompleted);
 
-    const alreadyCheckedInToday = Boolean(iosPre?.isDone || andPre?.isDone || flyPreDone || rscPreDone);
+    // TUYỆT ĐỐI KHÔNG dùng last_updated để bỏ qua POST type=103 (vì last_updated luôn bằng giờ server)!
+    const alreadyCheckedInToday = Boolean(rscPreDone || flyPreDone || iosPre?.isDone || andPre?.isDone);
     let preCreditedStepPts = 0;
     let verifiedSource = "SAIOS";
     if (alreadyCheckedInToday) {
-      if (iosPre?.isDone) {
+      if (rscPreDone) {
+        const rStep = rscCheckIn.completedDays || 1;
+        preCreditedStepPts = baseSched[Math.max(0, (rStep - 1) % baseSched.length)] || 5;
+        verifiedSource = "Earn";
+      } else if (flyPreDone) {
+        const fStep = parseInt(flyAttrs?.partner_sapphire_currentStep, 10) || 1;
+        preCreditedStepPts = baseSched[Math.max(0, (fStep - 1) % baseSched.length)] || 5;
+        verifiedSource = "Flyout";
+      } else if (iosPre?.isDone) {
         preCreditedStepPts = iosPre.stepPoints;
         verifiedSource = "SAIOS";
       } else if (andPre?.isDone) {
         preCreditedStepPts = andPre.stepPoints;
         verifiedSource = "SAAndroid";
-      } else if (flyPreDone) {
-        const fStep = parseInt(flyAttrs?.partner_sapphire_currentStep, 10) || 1;
-        preCreditedStepPts = baseSched[Math.max(0, (fStep - 1) % baseSched.length)] || 5;
-        verifiedSource = "Flyout";
-      } else if (rscPreDone) {
-        const rStep = rscCheckIn.completedDays || 1;
-        preCreditedStepPts = baseSched[Math.max(0, (rStep - 1) % baseSched.length)] || 5;
-        verifiedSource = "Earn";
       }
-      console.log("[DailyCheckIn] ✅ Đã xác nhận Check-In hôm nay qua nguồn [" + verifiedSource + "] (+" + preCreditedStepPts + "đ) — bỏ qua gửi POST thừa!");
+      console.log("[DailyCheckIn] ✅ Bing App Streak hôm nay đã hoàn tất qua [" + verifiedSource + "] (+" + preCreditedStepPts + "đ) — bỏ qua POST thừa!");
     }
 
     let checkInGained = 0;
     let confirmedNow = alreadyCheckedInToday;
     if (!alreadyCheckedInToday) {
-      console.log("[DailyCheckIn] 🌍 Country: " + countryCode + " | Balance: " + beforeBalance + " | Đang gửi SAIOS type=103...");
+      // Bước 1: Gửi Bing App Streak (type=103, SAIOS + startapp + rwgobig) và đọc trực tiếp activity.p + isDuplicate
+      console.log("[DailyCheckIn] 🌍 Country: " + countryCode + " | Balance: " + beforeBalance + " | Đang gửi Bing App Streak (SAIOS type=103)...");
       await enableBingAppUA(SAIOS_CHECKIN_UA);
       const saiosExtraHeaders = {
         "X-Rewards-AppId": "SAIOS/33.4.440603001",
@@ -5464,39 +5480,68 @@ async function doDailyCheckInAPI(existingToken) {
 
       if (subRes.ok) {
         const subJson = await subRes.json().catch(() => null);
+        const actPts = Number(subJson?.response?.activity?.p) || 0;
+        const isDup = Boolean(subJson?.response?.isDuplicate);
         const directBal = Number(subJson?.response?.balance);
-        if (Number.isFinite(directBal) && directBal > beforeBalance) {
-          checkInGained = directBal - beforeBalance;
-          beforeBalance = directBal;
+        const balDelta = Number.isFinite(directBal) && directBal > beforeBalance ? (directBal - beforeBalance) : 0;
+        const gainedStep = Math.max(actPts, balDelta);
+        console.log("[DailyCheckIn] 📡 SAIOS type=103 response: activity.p=" + actPts + " | isDuplicate=" + isDup + " | balDelta=" + balDelta);
+        if (gainedStep > 0) {
+          checkInGained += gainedStep;
+          beforeBalance = Number.isFinite(directBal) && directBal > beforeBalance ? directBal : (beforeBalance + gainedStep);
           confirmedNow = true;
+          verifiedSource = "SAIOS";
+        } else if (isDup) {
+          confirmedNow = true;
+          verifiedSource = "SAIOS";
         }
       }
 
-      if (checkInGained === 0 && !searchState.abortSignal) {
-        for (let v = 0; v < 3; v++) {
-          await delay(1500);
-          if (searchState.abortSignal) break;
-          const afterDash = await fetchAppDashboardChannel(existingToken, "SAIOS", countryCode);
-          if (afterDash.ok) {
-            const newBal = Number(afterDash.data?.response?.balance);
-            if (Number.isFinite(newBal) && newBal > beforeBalance) {
-              checkInGained = newBal - beforeBalance;
-              beforeBalance = newBal;
-              confirmedNow = true;
-              break;
-            }
-            const afterInfo = extractAppCheckInPromoDetails(findAppCheckInPromo(afterDash), tzName, cycleStartMs, cycleEndMs, baseSched);
-            if (afterInfo.isDone) {
-              confirmedNow = true;
-              preCreditedStepPts = afterInfo.stepPoints;
-              break;
-            }
+      // Bước 2: Nếu SAIOS trả 0đ & chưa xác nhận, thử tiếp kênh SAAndroid type=103 (cho token gắn ngữ cảnh Android)
+      if (checkInGained === 0 && !confirmedNow && !searchState.abortSignal) {
+        console.log("[DailyCheckIn] 🔄 Thử kênh SAAndroid type=103 (startapp + rwgobig)...");
+        await enableBingAppUA(SAANDROID_APP_UA);
+        const and103Res = await postRewardsActivity(
+          existingToken,
+          {
+            risk_context: {},
+            type: 103,
+            channel: "SAAndroid",
+            attributes: {},
+            id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2),
+            amount: 1,
+            country: countryCode
+          },
+          countryCode,
+          {
+            "X-Rewards-AppId": "SAAndroid/34.5.450113001",
+            "X-Rewards-PartnerId": "startapp",
+            "X-Rewards-Flights": "rwgobig",
+            "X-Rewards-IsMobile": ""
+          }
+        );
+        if (and103Res && and103Res.ok) {
+          const andJson = await and103Res.json().catch(() => null);
+          const actPts2 = Number(andJson?.response?.activity?.p) || 0;
+          const isDup2 = Boolean(andJson?.response?.isDuplicate);
+          const bal2 = Number(andJson?.response?.balance);
+          const delta2 = Number.isFinite(bal2) && bal2 > beforeBalance ? (bal2 - beforeBalance) : 0;
+          const gained2 = Math.max(actPts2, delta2);
+          console.log("[DailyCheckIn] 📡 SAAndroid type=103 response: activity.p=" + actPts2 + " | isDuplicate=" + isDup2 + " | balDelta=" + delta2);
+          if (gained2 > 0) {
+            checkInGained += gained2;
+            beforeBalance = Number.isFinite(bal2) && bal2 > beforeBalance ? bal2 : (beforeBalance + gained2);
+            confirmedNow = true;
+            verifiedSource = "SAAndroid";
+          } else if (isDup2) {
+            confirmedNow = true;
+            verifiedSource = "SAAndroid";
           }
         }
       }
 
-      // Dự phòng tương thích cho vùng cũ nếu SAIOS không có chương trình checkin
-      if (!checkInPromo && checkInGained === 0 && !confirmedNow && !searchState.abortSignal) {
+      // Bước 3: Gửi kèm type=101 Gamification_Sapphire_DailyCheckIn (nếu khu vực có gói签到 phụ độc lập)
+      if (!searchState.abortSignal && !(iosPre?.isDone || andPre?.isDone)) {
         await enableBingAppUA(SAANDROID_APP_UA);
         const fbRes = await postRewardsActivity(
           existingToken,
@@ -5518,12 +5563,48 @@ async function doDailyCheckInAPI(existingToken) {
         );
         if (fbRes && fbRes.ok) {
           const fbJson = await fbRes.json().catch(() => null);
+          const fbActPts = Number(fbJson?.response?.activity?.p) || 0;
           const fbBal = Number(fbJson?.response?.balance);
-          if (Number.isFinite(fbBal) && fbBal > beforeBalance) {
-            checkInGained += fbBal - beforeBalance;
-            beforeBalance = fbBal;
+          const fbDelta = Number.isFinite(fbBal) && fbBal > beforeBalance ? (fbBal - beforeBalance) : 0;
+          const fbGained = Math.max(fbActPts, fbDelta);
+          if (fbGained > 0) {
+            checkInGained += fbGained;
+            beforeBalance = Number.isFinite(fbBal) && fbBal > beforeBalance ? fbBal : (beforeBalance + fbGained);
             confirmedNow = true;
             verifiedSource = "SAAndroid";
+          }
+        }
+      }
+
+      // Bước 4: Kiểm tra lại /earn RSC & số dư SAIOS để xác nhận thẻ Bing App Streak (1/1) đã nhảy trên web
+      if (!searchState.abortSignal) {
+        await delay(1400);
+        const [verifyEarnHtml, verifySaios] = await Promise.all([
+          fetch("https://rewards.bing.com/earn", { credentials: "include", cache: "no-store" })
+            .then(r => (r.ok ? r.text() : ""))
+            .catch(() => ""),
+          fetchAppDashboardChannel(existingToken, "SAIOS", countryCode, { fastUi: true })
+        ]);
+        if (verifySaios?.ok) {
+          const vBal = Number(verifySaios.data?.response?.balance);
+          if (Number.isFinite(vBal) && vBal > beforeBalance) {
+            checkInGained += (vBal - beforeBalance);
+            beforeBalance = vBal;
+            confirmedNow = true;
+          }
+        }
+        if (verifyEarnHtml) {
+          const vRsc = extractRscStreamText(verifyEarnHtml);
+          const vCheckIn = parseCheckInStreakFromRsc(vRsc);
+          if (vCheckIn && !vCheckIn.isExpired && vCheckIn.isCurrentDayCompleted) {
+            confirmedNow = true;
+            verifiedSource = "Earn";
+            if (checkInGained === 0 && preCreditedStepPts === 0) {
+              const vStep = vCheckIn.completedDays || 1;
+              const vSched = Array.isArray(vCheckIn.dailyPoints) && vCheckIn.dailyPoints.length > 0 ? vCheckIn.dailyPoints : baseSched;
+              preCreditedStepPts = vSched[Math.max(0, (vStep - 1) % vSched.length)] || 5;
+            }
+            console.log("[DailyCheckIn] 🎉 Đã xác nhận thẻ Bing App Streak trên web nhảy sang 1/1 (Ngày " + (vCheckIn.completedDays || 1) + "/7)!");
           }
         }
       }
@@ -5546,30 +5627,32 @@ async function doDailyCheckInAPI(existingToken) {
       effectiveCheckInPts + Math.max(Number(searchState.dailyPointsLedger?.checkin?.appPromoPoints) || 0, appPromoPts)
     );
 
+    const isActuallyConfirmed = Boolean(confirmedNow || checkInGained > 0 || appPromoPts > 0);
     recordTaskPoints("checkin", {
-      points: totalKnownToday,
-      checkInPoints: effectiveCheckInPts,
+      points: isActuallyConfirmed ? totalKnownToday : 0,
+      checkInPoints: isActuallyConfirmed ? effectiveCheckInPts : 0,
       appPromoPoints: Math.max(Number(searchState.dailyPointsLedger?.checkin?.appPromoPoints) || 0, appPromoPts),
       verifiedAppDone: Boolean(confirmedNow || checkInGained > 0),
       source: verifiedSource,
       detail: appPromoPts > 0
         ? verifiedSource + " +" + effectiveCheckInPts + "đ · App +" + appPromoPts + "đ"
-        : (alreadyCheckedInToday ? "Đã cộng trên App (" + verifiedSource + ")" : "Điểm danh " + verifiedSource)
+        : (alreadyCheckedInToday ? "Đã cộng trên App (" + verifiedSource + ")" : (confirmedNow || checkInGained > 0 ? "Điểm danh " + verifiedSource : "Chưa xác nhận được điểm Check-In"))
     });
-    console.log("[DailyCheckIn] ✅ Hoàn tất Check-In (+" + checkInGained + "đ mới / " + effectiveCheckInPts + "đ ngày) & AppPromotions (+" + appPromoPts + "đ)!");
+    console.log("[DailyCheckIn] " + (isActuallyConfirmed ? "✅ Hoàn tất" : "⚠️ Chưa xác nhận lên điểm") + " Check-In (+" + checkInGained + "đ mới / " + effectiveCheckInPts + "đ ngày) & AppPromotions (+" + appPromoPts + "đ)!");
     chrome.action.setBadgeText({
-      text: "✅"
+      text: isActuallyConfirmed ? "✅" : "⚠️"
     }).catch(() => {});
     await disableBingAppUA();
     return {
-      success: true,
+      success: isActuallyConfirmed,
       earnedPoints: totalEarnedNow,
-      knownTodayPoints: totalKnownToday,
+      knownTodayPoints: isActuallyConfirmed ? totalKnownToday : 0,
       checkInPoints: effectiveCheckInPts,
       appPromoPoints: appPromoPts,
       balance: beforeBalance,
       verifiedSource,
-      alreadyDone: alreadyCheckedInToday && appPromoPts === 0
+      alreadyDone: alreadyCheckedInToday && appPromoPts === 0,
+      error: isActuallyConfirmed ? "" : "Máy chủ trả 0đ (hãy kiểm tra lại đăng nhập hoặc thử lại sau)"
     };
   } catch (err) {
     console.error("[DailyCheckIn] ❌ Lỗi:", err.message);
@@ -9223,18 +9306,42 @@ async function fetchFullDoneSummary(force = false) {
     }
   }
 
-  // 5. Daily Set & More Activities
+  // 5. Daily Set & More Activities (lọc bỏ các thẻ Evergreen của thứ khác trong tuần trước đó)
   let dsPts = ledger.dailyset?.points || 0;
+  let dsMainOnlyPts = 0;
+  let moreOnlyPts = 0;
+  let moreDoneCards = 0;
   let dsMax = 0;
   let dsDoneCards = 0;
   let dsTotalCards = 0;
   if (vm?.flyoutResult) {
     const todayKey = getFlyoutTodayKey(vm);
+    let todayWeekday = "";
+    if (todayKey && /^\d{2}\/\d{2}\/\d{4}$/.test(todayKey)) {
+      const [mm, dd, yyyy] = todayKey.split("/").map(Number);
+      todayWeekday = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"][new Date(yyyy, mm - 1, dd).getDay()] || "";
+    } else {
+      todayWeekday = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"][new Date().getDay()] || "";
+    }
+
     const dsToday = Array.isArray(vm.flyoutResult.dailySetPromotions?.[todayKey])
       ? vm.flyoutResult.dailySetPromotions[todayKey]
       : [];
     const moreList = Array.isArray(vm.flyoutResult.morePromotions)
-      ? vm.flyoutResult.morePromotions.filter(p => !isExploreOnBingOffer(p) && (p?.pointProgressMax > 0 || parseInt(p?.attributes?.max, 10) > 0))
+      ? vm.flyoutResult.morePromotions.filter(p => {
+          if (!p || isExploreOnBingOffer(p)) return false;
+          const pVal = Number(p.pointProgressMax || p.attributes?.max) || 0;
+          if (pVal <= 0) return false;
+          const oidLow = String(p.offerId || p.name || "").toLowerCase();
+          const evMatch = oidLow.match(/evergreen_(sunday|monday|tuesday|wednesday|thursday|friday|saturday)/i);
+          if (evMatch && todayWeekday && evMatch[1].toLowerCase() !== todayWeekday) {
+            return false;
+          }
+          if (p.attributes?.date && todayKey && p.attributes.date !== todayKey) {
+            return false;
+          }
+          return true;
+        })
       : [];
     let calcDsEarned = 0;
     for (const p of dsToday) {
@@ -9244,6 +9351,7 @@ async function fetchFullDoneSummary(force = false) {
       dsMax += pVal;
       if (p.complete) {
         dsDoneCards++;
+        dsMainOnlyPts += pVal;
         calcDsEarned += pVal;
       }
     }
@@ -9251,15 +9359,20 @@ async function fetchFullDoneSummary(force = false) {
       if (!p || p.exclusiveLockedFeatureStatus === "locked") continue;
       const pVal = Number(p.pointProgressMax || p.attributes?.max) || 0;
       if (p.complete) {
+        moreDoneCards++;
+        moreOnlyPts += pVal;
         calcDsEarned += pVal;
         dsMax += pVal;
       } else if (p.isRewardable !== false) {
         dsMax += pVal;
       }
     }
-    if (calcDsEarned > dsPts) dsPts = calcDsEarned;
+    dsPts = Math.max(dsPts, calcDsEarned);
   }
   const dsAllDone = dsTotalCards > 0 ? (dsDoneCards >= dsTotalCards) : (statuses.dailyset?.state === "done");
+  const dsDetailText = dsTotalCards > 0
+    ? ("Daily Set " + dsDoneCards + "/" + dsTotalCards + " (+" + dsMainOnlyPts + "đ)" + (moreOnlyPts > 0 ? " · Thẻ lẻ +" + moreOnlyPts + "đ (" + moreDoneCards + " thẻ)" : ""))
+    : "Đã quét thẻ ngày";
 
   // 6. Explore on Bing
   let exPts = ledger.explore?.points || 0;
@@ -9435,7 +9548,7 @@ async function fetchFullDoneSummary(force = false) {
       name: "Daily Set & Thẻ ngày",
       accent: "violet",
       state: dsAllDone ? "done" : (statuses.dailyset?.state || "idle"),
-      detail: dsTotalCards > 0 ? ("Hoàn thành " + dsDoneCards + "/" + dsTotalCards + " thẻ chính") : "Đã quét thẻ ngày",
+      detail: dsDetailText,
       points: dsPts,
       maxPoints: dsMax > 0 ? dsMax : null,
       actionType: "DO_DAILY_SET"
@@ -9495,9 +9608,28 @@ async function fetchFullDoneSummary(force = false) {
     }
   ];
 
+  const streaksSummary = buildStreaksBreakdownSummary({
+    combinedRsc,
+    vm,
+    ciEval,
+    parsedDoneVs,
+    vsDone,
+    vsDays,
+    vsActiveDay,
+    vsPts,
+    vsMax,
+    dsAllDone,
+    dsDoneCards,
+    dsTotalCards,
+    dsMainOnlyPts,
+    pendingClaimPts
+  });
+
   const featuresPointsSum = features.reduce((sum, f) => sum + (Number(f.points) || 0), 0);
-  const grandTotalToday = Math.max(featuresPointsSum, officialTodayPoints);
-  const otherBonusPoints = Math.max(0, officialTodayPoints - featuresPointsSum);
+  const standaloneStreakPointsToday = Number(streaksSummary.standaloneStreakPointsToday) || 0;
+  const explainedTotal = featuresPointsSum + standaloneStreakPointsToday;
+  const grandTotalToday = Math.max(explainedTotal, officialTodayPoints);
+  const otherBonusPoints = Math.max(0, officialTodayPoints - explainedTotal);
   const doneFeaturesCount = features.filter(f => f.state === "done").length;
 
   return {
@@ -9505,13 +9637,273 @@ async function fetchFullDoneSummary(force = false) {
     lifetimePoints,
     levelName,
     featuresPointsSum,
+    standaloneStreakPointsToday,
     officialTodayPoints,
     otherBonusPoints,
     grandTotalToday,
     doneFeaturesCount,
     totalFeaturesCount: features.length,
     isBusy: Boolean(searchState.isRunning || searchState.standaloneTask),
+    streaksSummary,
     features
+  };
+}
+
+function buildStreaksBreakdownSummary({
+  combinedRsc = "",
+  vm = null,
+  ciEval = null,
+  parsedDoneVs = null,
+  vsDone = false,
+  vsDays = 0,
+  vsActiveDay = 1,
+  vsPts = 0,
+  vsMax = 5,
+  dsAllDone = false,
+  dsDoneCards = 0,
+  dsTotalCards = 3,
+  dsMainOnlyPts = 0,
+  pendingClaimPts = 0
+} = {}) {
+  const flyAttrs = vm?.flyoutResult?.dailyCheckInPromotion?.attributes || {};
+
+  // 1. 1,000 BONUS Stamps (12 stamps)
+  let stampsCurrent = 0;
+  let stampsTotal = 12;
+  let stampsBonusPts = 1000;
+  if (combinedRsc) {
+    const bonusObjs = extractAllJsonObjectsContaining(combinedRsc, "\"streakBonus\"");
+    const bObj = bonusObjs.find(o => o && Number.isFinite(Number(o.streakBonus)) && o.activityProgress !== undefined);
+    if (bObj) {
+      stampsCurrent = parseInt(bObj.activityProgress, 10) || 0;
+      stampsTotal = parseInt(bObj.activitiesTotal, 10) || 12;
+      stampsBonusPts = parseInt(bObj.streakBonus, 10) || 1000;
+    }
+  }
+  if (stampsCurrent === 0 && flyAttrs) {
+    const fProg = parseInt(flyAttrs.activityProgress, 10);
+    const fMax = parseInt(flyAttrs.activity_max, 10);
+    const fBonus = parseInt(flyAttrs.point_max, 10);
+    if (Number.isFinite(fProg) && fProg > 0) stampsCurrent = fProg;
+    if (Number.isFinite(fMax) && fMax > 0) stampsTotal = fMax;
+    if (Number.isFinite(fBonus) && fBonus > 0) stampsBonusPts = fBonus;
+  }
+  if (stampsCurrent === 0 && vm?.flyoutResult?.levelInfoPromotion?.attributes?.hva_puzzle_pieces_completed_amount) {
+    const hva = parseInt(vm.flyoutResult.levelInfoPromotion.attributes.hva_puzzle_pieces_completed_amount, 10);
+    if (Number.isFinite(hva) && hva > 0) stampsCurrent = hva;
+  }
+
+  const parseFlyPoints = (key, fallback) => {
+    try {
+      if (flyAttrs && flyAttrs[key]) {
+        const arr = JSON.parse(flyAttrs[key]);
+        if (Array.isArray(arr) && arr.length > 0) return arr.map(Number);
+      }
+    } catch (e) {}
+    return fallback;
+  };
+
+  const items = [];
+  let standaloneStreakPointsToday = 0;
+  let pendingAchievablePointsToday = 0;
+
+  // Streak 1: Bing Search Streak ("bing")
+  const bingRsc = combinedRsc ? parsePartnerStreakFromRsc(combinedRsc, "bing") : null;
+  const bingSched = (Array.isArray(bingRsc?.dailyPoints) && bingRsc.dailyPoints.length > 0)
+    ? bingRsc.dailyPoints
+    : parseFlyPoints("partner_bing_points", [3, 3, 3, 3, 3, 3, 100]);
+  const bingDone = Boolean(
+    bingRsc?.isCurrentDayCompleted ||
+    String(flyAttrs.partner_bing_completed || "").toLowerCase() === "true"
+  );
+  const bingEnabled = bingRsc ? Boolean(bingRsc.isEnabled || bingDone) : true;
+  const bingDay = bingDone
+    ? (bingRsc?.completedDays || parseInt(flyAttrs.partner_bing_currentStep, 10) || 1)
+    : (bingRsc?.currentDay || ((bingRsc?.completedDays || parseInt(flyAttrs.partner_bing_currentStep, 10) || 0) + 1));
+  const bingClampedDay = Math.min(bingSched.length, Math.max(1, bingDay));
+  const bingStepPts = Number(bingSched[bingClampedDay - 1]) || 3;
+  const bingClaimPending = String(flyAttrs.partner_bing_claimingPending || "").toLowerCase() === "true" && pendingClaimPts > 0;
+  if (bingDone && !bingClaimPending) {
+    standaloneStreakPointsToday += bingStepPts;
+  } else if (!bingDone && bingEnabled) {
+    pendingAchievablePointsToday += bingStepPts;
+  }
+  items.push({
+    key: "bing",
+    name: "Bing Search Streak",
+    isEnabled: bingEnabled,
+    isCompletedToday: bingDone,
+    dayNumber: bingClampedDay,
+    totalDays: bingSched.length,
+    dailyPoints: bingSched,
+    todayStepPoints: bingStepPts,
+    activitiesCompleted: bingDone ? 1 : 0,
+    activitiesTotal: 1,
+    activityLabel: "Search: " + (bingDone ? "1/1" : "0/1"),
+    badgeText: bingDone
+      ? (bingClaimPending ? ("Chờ Claim +" + bingStepPts + " đ") : ("Đã cho +" + bingStepPts + " đ"))
+      : ("Chưa nhận · +" + bingStepPts + " đ"),
+    accountingNote: bingDone
+      ? (bingClaimPending
+          ? ("Đang chờ nhận trong mục Claim Điểm (+" + bingStepPts + "đ)")
+          : ("Cộng riêng ngoài Search PC/Mobile (+" + bingStepPts + "đ)"))
+      : ("Tìm kiếm 1 lượt để nhận +" + bingStepPts + "đ (Ngày 7 ★" + (bingSched[bingSched.length - 1] || 100) + "đ)")
+  });
+
+  // Streak 2: Daily Set Streak ("dailyset")
+  const dsetRsc = combinedRsc ? parsePartnerStreakFromRsc(combinedRsc, "dailyset") : null;
+  const dsetSched = (Array.isArray(dsetRsc?.dailyPoints) && dsetRsc.dailyPoints.length > 0)
+    ? dsetRsc.dailyPoints
+    : parseFlyPoints("partner_dset_points", [30, 30, 30, 30, 30, 30, 100]);
+  const dsetDone = Boolean(
+    dsetRsc?.isCurrentDayCompleted ||
+    String(flyAttrs.partner_dset_completed || "").toLowerCase() === "true" ||
+    (dsTotalCards > 0 && dsAllDone)
+  );
+  const dsetDay = dsetDone
+    ? (dsetRsc?.completedDays || parseInt(flyAttrs.partner_dset_currentStep, 10) || 1)
+    : (dsetRsc?.currentDay || ((dsetRsc?.completedDays || parseInt(flyAttrs.partner_dset_currentStep, 10) || 0) + 1));
+  const dsetClampedDay = Math.min(dsetSched.length, Math.max(1, dsetDay));
+  const dsetStepPts = Number(dsetSched[dsetClampedDay - 1]) || 30;
+  const dsetActDone = dsTotalCards > 0 ? dsDoneCards : (dsetRsc?.activitiesCompleted || (dsetDone ? 3 : 0));
+  const dsetActTotal = dsTotalCards > 0 ? dsTotalCards : (dsetRsc?.activitiesTotal || 3);
+  const dsetExtraDay7 = dsetClampedDay >= 7 && dsetStepPts > 30 ? (dsetStepPts - 30) : 0;
+  if (dsetDone && dsetExtraDay7 > 0) {
+    standaloneStreakPointsToday += dsetExtraDay7;
+  } else if (!dsetDone && dsetExtraDay7 > 0) {
+    pendingAchievablePointsToday += dsetExtraDay7;
+  }
+  items.push({
+    key: "dailyset",
+    name: "Daily Set Streak",
+    isEnabled: true,
+    isCompletedToday: dsetDone,
+    dayNumber: dsetClampedDay,
+    totalDays: dsetSched.length,
+    dailyPoints: dsetSched,
+    todayStepPoints: dsetStepPts,
+    activitiesCompleted: dsetActDone,
+    activitiesTotal: dsetActTotal,
+    activityLabel: "Activity: " + dsetActDone + "/" + dsetActTotal,
+    badgeText: dsetDone
+      ? (dsetExtraDay7 > 0 ? ("Thưởng ★ +" + dsetStepPts + " đ") : ("Đã gộp +" + (dsMainOnlyPts || 30) + " đ"))
+      : ("Chưa xong · +" + dsetStepPts + " đ"),
+    accountingNote: dsetDone
+      ? (dsetExtraDay7 > 0
+          ? ("30đ ở Daily Set + thưởng mốc Ngày 7 thêm +" + dsetExtraDay7 + "đ (+1 tem)")
+          : ("30đ đã nằm trong mục Daily Set (Ngày 7 thưởng ★" + (dsetSched[dsetSched.length - 1] || 100) + "đ)"))
+      : ("Hoàn thành đủ " + dsetActTotal + " thẻ Daily Set để nhận +" + dsetStepPts + "đ")
+  });
+
+  // Streak 3: Bing App Streak ("bingapp" / Check-In)
+  const appRsc = combinedRsc ? parseCheckInStreakFromRsc(combinedRsc) : null;
+  const appSched = (Array.isArray(appRsc?.dailyPoints) && appRsc.dailyPoints.length > 0)
+    ? appRsc.dailyPoints
+    : parseFlyPoints("partner_sapphire_points", [5, 5, 10, 10, 15, 15, 50]);
+  const appDone = Boolean(ciEval?.isDone);
+  const appDay = Math.min(appSched.length, Math.max(1, Number(ciEval?.dayNumber) || 1));
+  const appStepPts = appDone
+    ? (Number(ciEval?.checkInPoints) || Number(appSched[appDay - 1]) || 5)
+    : (Number(appSched[appDay - 1]) || 5);
+  const webAppCardLagging = Boolean(appDone && appRsc && !appRsc.isCurrentDayCompleted);
+  items.push({
+    key: "bingapp",
+    name: "Bing App Streak",
+    isEnabled: true,
+    isCompletedToday: appDone,
+    dayNumber: appDay,
+    totalDays: appSched.length,
+    dailyPoints: appSched,
+    todayStepPoints: appStepPts,
+    activitiesCompleted: appDone ? 1 : 0,
+    activitiesTotal: 1,
+    activityLabel: "Check-in: " + (appDone ? (webAppCardLagging ? "1/1 (App)" : "1/1") : "0/1"),
+    badgeText: appDone ? ("Đã cho +" + appStepPts + " đ") : ("Chưa nhận · +" + appStepPts + " đ"),
+    accountingNote: appDone
+      ? (webAppCardLagging
+          ? ("Đã tính ở mục Check-In (App +" + appStepPts + "đ · thẻ Web đang trễ 0/1)")
+          : ("Đã tính ở mục Check-In (+" + appStepPts + "đ · Ngày 7 ★" + (appSched[appSched.length - 1] || 50) + "đ)"))
+      : ("Bấm Check-In để nhận +" + appStepPts + "đ & tăng chuỗi App")
+  });
+
+  // Streak 4: Visual Search Streak ("visualsearch")
+  const vsSched = (Array.isArray(parsedDoneVs?.dailyPoints) && parsedDoneVs.dailyPoints.length > 0)
+    ? parsedDoneVs.dailyPoints
+    : parseFlyPoints("partner_visualsearch_points", [5, 5, 5, 5, 5, 5, 100]);
+  const vsEnabled = parsedDoneVs
+    ? Boolean(parsedDoneVs.isEnabled || vsDone)
+    : (String(flyAttrs.partner_visualsearch_isEnabled || "true").toLowerCase() === "true" || vsDone);
+  const vsDayNum = Math.min(vsSched.length, Math.max(1, vsDone ? (vsDays || 1) : (vsActiveDay || 1)));
+  const vsStepVal = vsDone ? (vsPts || Number(vsSched[vsDayNum - 1]) || 5) : (vsMax || Number(vsSched[vsDayNum - 1]) || 5);
+  items.push({
+    key: "visualsearch",
+    name: "Visual Search Streak",
+    isEnabled: vsEnabled,
+    isCompletedToday: vsDone,
+    dayNumber: vsDayNum,
+    totalDays: vsSched.length,
+    dailyPoints: vsSched,
+    todayStepPoints: vsStepVal,
+    activitiesCompleted: vsDone ? 1 : 0,
+    activitiesTotal: 1,
+    activityLabel: "Activity: " + (vsDone ? "1/1" : "0/1"),
+    badgeText: vsDone
+      ? ("Đã cho +" + vsStepVal + " đ")
+      : (vsEnabled ? ("Chưa nhận · +" + vsStepVal + " đ") : ("Chưa bật · +" + vsStepVal + " đ")),
+    accountingNote: vsDone
+      ? ("Đã tính ở mục Visual Search (+" + vsStepVal + "đ · Ngày 7 ★" + (vsSched[vsSched.length - 1] || 100) + "đ)")
+      : ("Chạy Visual Search để nhận +" + vsStepVal + "đ hôm nay")
+  });
+
+  // Optional Streaks if active on account: Edge Browsing ("edge") & Outlook ("outlook")
+  const optionalStreaks = [
+    { partner: "edge", title: "Edge Browsing Streak", flyKey: "partner_edge_points", defSched: [5, 10, 20, 30, 40, 80, 120], unit: "Minutes" },
+    { partner: "outlook", title: "Outlook Email Streak", flyKey: "partner_outlook_points", defSched: [5, 5, 5, 5, 5, 5, 100], unit: "Email" }
+  ];
+  for (const opt of optionalStreaks) {
+    const optRsc = combinedRsc ? parsePartnerStreakFromRsc(combinedRsc, opt.partner) : null;
+    if (!optRsc || (!optRsc.isEnabled && !optRsc.isCurrentDayCompleted)) continue;
+    const optSched = (Array.isArray(optRsc.dailyPoints) && optRsc.dailyPoints.length > 0)
+      ? optRsc.dailyPoints
+      : parseFlyPoints(opt.flyKey, opt.defSched);
+    const optDone = Boolean(optRsc.isCurrentDayCompleted);
+    const optDay = Math.min(optSched.length, Math.max(1, optDone ? (optRsc.completedDays || 1) : (optRsc.currentDay || ((optRsc.completedDays || 0) + 1))));
+    const optPts = Number(optSched[optDay - 1]) || 5;
+    if (optDone) {
+      standaloneStreakPointsToday += optPts;
+    } else {
+      pendingAchievablePointsToday += optPts;
+    }
+    items.push({
+      key: opt.partner,
+      name: opt.title,
+      isEnabled: true,
+      isCompletedToday: optDone,
+      dayNumber: optDay,
+      totalDays: optSched.length,
+      dailyPoints: optSched,
+      todayStepPoints: optPts,
+      activitiesCompleted: optRsc.activitiesCompleted || 0,
+      activitiesTotal: optRsc.activitiesTotal || 1,
+      activityLabel: opt.unit + ": " + (optRsc.activitiesCompleted || 0) + "/" + (optRsc.activitiesTotal || 1),
+      badgeText: optDone ? ("Đã cho +" + optPts + " đ") : ("Chưa nhận · +" + optPts + " đ"),
+      accountingNote: optDone
+        ? ("Cộng riêng vào tổng điểm ngày (+" + optPts + "đ)")
+        : ("Chưa hoàn thành chuỗi " + opt.title + " (+" + optPts + "đ)")
+    });
+  }
+
+  return {
+    bonusStamps: {
+      current: stampsCurrent,
+      total: stampsTotal,
+      bonusPoints: stampsBonusPts
+    },
+    standaloneStreakPointsToday,
+    pendingAchievablePointsToday,
+    streaksDoneCount: items.filter(i => i.isCompletedToday).length,
+    streaksTotalCount: items.length,
+    items
   };
 }
 

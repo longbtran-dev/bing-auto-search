@@ -585,6 +585,12 @@ body {
     color: var(--text-secondary);
 }
 
+.quick-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
 .btn-refresh-mini {
     display: inline-flex;
     align-items: center;

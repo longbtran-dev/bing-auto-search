@@ -319,6 +319,245 @@
       color: var(--text-primary);
     }
 
+    /* Streaks & 1,000 Bonus Breakdown Section */
+    .streaks-panel {
+      background: linear-gradient(180deg, rgba(19, 22, 34, 0.94) 0%, rgba(12, 14, 22, 0.96) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.085);
+      border-radius: 13px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      overflow: hidden;
+    }
+
+    .stamps-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 14px;
+      background:
+        radial-gradient(240px circle at 0% 50%, rgba(245, 158, 11, 0.14), transparent 75%),
+        rgba(255, 255, 255, 0.02);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      flex-wrap: wrap;
+    }
+
+    .stamps-left {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .stamps-title {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      background: linear-gradient(90deg, #fde68a 0%, #f472b6 55%, #a5b4fc 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .stamps-sub {
+      font-size: 10.5px;
+      color: var(--text-secondary);
+    }
+
+    .stamps-dots {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .stamp-dot {
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: rgba(255, 255, 255, 0.25);
+    }
+
+    .stamp-dot.filled {
+      background: rgba(245, 158, 11, 0.22);
+      border-color: rgba(251, 191, 36, 0.55);
+      color: #fde68a;
+      box-shadow: 0 0 8px rgba(245, 158, 11, 0.28);
+    }
+
+    .streaks-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .streak-card {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+    }
+
+    .streak-card:nth-child(odd) {
+      border-right: 1px solid rgba(255, 255, 255, 0.055);
+    }
+
+    .streak-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .streak-name-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .streak-dot-status {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      background: #fbbf24;
+      box-shadow: 0 0 7px rgba(251, 191, 36, 0.65);
+      flex-shrink: 0;
+    }
+
+    .streak-card.is-done .streak-dot-status {
+      background: #34d399;
+      box-shadow: 0 0 7px rgba(52, 211, 153, 0.75);
+    }
+
+    .streak-card.is-off .streak-dot-status {
+      background: rgba(255, 255, 255, 0.22);
+      box-shadow: none;
+    }
+
+    .streak-name {
+      font-size: 12px;
+      font-weight: 600;
+      color: #f1f5f9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .streak-pts-pill {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 5px;
+      white-space: nowrap;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(251, 191, 36, 0.3);
+      color: #fcd34d;
+    }
+
+    .streak-card.is-done .streak-pts-pill {
+      background: rgba(16, 185, 129, 0.13);
+      border-color: rgba(52, 211, 153, 0.3);
+      color: #6ee7b7;
+    }
+
+    .streak-card.is-off .streak-pts-pill {
+      background: rgba(255, 255, 255, 0.05);
+      border-color: rgba(255, 255, 255, 0.1);
+      color: var(--text-secondary);
+    }
+
+    .streak-steps-track {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .st-step {
+      height: 17px;
+      min-width: 17px;
+      padding: 0 4px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      color: var(--text-muted);
+    }
+
+    .st-step.past-done {
+      background: rgba(52, 211, 153, 0.18);
+      border-color: rgba(52, 211, 153, 0.45);
+      color: #6ee7b7;
+    }
+
+    .st-step.today-active {
+      background: rgba(99, 102, 241, 0.22);
+      border-color: rgba(129, 140, 248, 0.6);
+      color: #e0e7ff;
+    }
+
+    .st-step.today-done {
+      background: rgba(16, 185, 129, 0.26);
+      border-color: rgba(52, 211, 153, 0.65);
+      color: #a7f3d0;
+    }
+
+    .st-step.finale {
+      margin-left: auto;
+      background: rgba(245, 158, 11, 0.12);
+      border-color: rgba(251, 191, 36, 0.32);
+      color: #fde68a;
+    }
+
+    .streak-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 10.5px;
+      color: var(--text-muted);
+    }
+
+    .streak-source-note {
+      font-size: 10.5px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .streak-card.is-warn .streak-source-note {
+      color: #fcd34d;
+    }
+
+    .streaks-foot-note {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 14px;
+      background: rgba(99, 102, 241, 0.06);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .streaks-foot-pts {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      color: #6ee7b7;
+      white-space: nowrap;
+    }
+
     /* Full 10-Feature Breakdown Section */
     .breakdown-section {
       margin-top: 18px;
@@ -672,6 +911,14 @@
         grid-template-columns: 30px minmax(0, 1fr) auto;
       }
 
+      .streaks-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .streak-card:nth-child(odd) {
+        border-right: none;
+      }
+
       .f-run-btn {
         grid-column: 2 / 4;
         justify-self: end;
@@ -754,6 +1001,33 @@
         <div class="stat">
           <div class="stat-label">Nhịp độ TB</div>
           <div class="stat-value" id="avgSpeed">--</div>
+        </div>
+      </section>
+
+      <!-- Streaks & 1,000 Bonus Stamps Breakdown -->
+      <section class="breakdown-section" id="streaksSection">
+        <div class="section-head">
+          <h2 class="section-title">Chi tiết Chuỗi Streaks & Tem thưởng 1,000 điểm</h2>
+          <span class="section-progress-pill" id="streaksProgressPill">Đang quét...</span>
+        </div>
+
+        <div class="streaks-panel">
+          <div class="stamps-banner" id="stampsBanner">
+            <div class="stamps-left">
+              <span class="stamps-title" id="stampsTitle">1,000 BONUS · Tích lũy Tem Streak</span>
+              <span class="stamps-sub" id="stampsSub">Hoàn thành đủ 7 ngày bất kỳ chuỗi nào để nhận 1 tem + điểm thưởng mốc</span>
+            </div>
+            <div class="stamps-dots" id="stampsDots"></div>
+          </div>
+
+          <div class="streaks-grid" id="streaksList">
+            <!-- Populated dynamically by done.js -->
+          </div>
+
+          <div class="streaks-foot-note" id="streaksFootNote">
+            <span id="streaksFootText">Đang đối chiếu nguồn điểm từ các chuỗi Streak hôm nay...</span>
+            <span class="streaks-foot-pts" id="streaksFootPts">+0 đ riêng</span>
+          </div>
         </div>
       </section>
 

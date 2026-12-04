@@ -25,6 +25,13 @@ document.addEventListener("DOMContentLoaded", () => {
   const heroLifetimeSub = document.getElementById("heroLifetimeSub");
   const featuresProgressPill = document.getElementById("featuresProgressPill");
   const featuresListEl = document.getElementById("featuresList");
+  const streaksProgressPill = document.getElementById("streaksProgressPill");
+  const stampsTitleEl = document.getElementById("stampsTitle");
+  const stampsSubEl = document.getElementById("stampsSub");
+  const stampsDotsEl = document.getElementById("stampsDots");
+  const streaksListEl = document.getElementById("streaksList");
+  const streaksFootTextEl = document.getElementById("streaksFootText");
+  const streaksFootPtsEl = document.getElementById("streaksFootPts");
   const extraBonusRow = document.getElementById("extraBonusRow");
   const extraBonusVal = document.getElementById("extraBonusVal");
   const grandTotalFormula = document.getElementById("grandTotalFormula");
@@ -81,6 +88,14 @@ document.addEventListener("DOMContentLoaded", () => {
   const completedDateObj = new Date(Number.isFinite(completedMs) ? completedMs : Date.now());
   const startedDateObj = new Date(Number.isFinite(startedMs) ? startedMs : Date.now());
 
+  const isLiveView = params.get("view") === "live";
+  const donePillEl = document.querySelector(".done-pill");
+  const timeRangeEl = document.querySelector(".time-range");
+  if (isLiveView) {
+    if (donePillEl) donePillEl.textContent = "LIVE POINTS";
+    if (timeRangeEl) timeRangeEl.textContent = "Bảng phân rã trực tiếp nguồn điểm & chuỗi Streaks trong ngày";
+  }
+
   if (totalSearchesEl) totalSearchesEl.textContent = String(total);
   if (modeEl) modeEl.textContent = modeLabels[mode] || mode;
   if (durationEl) durationEl.textContent = formatDuration(durationSec);
@@ -130,9 +145,134 @@ document.addEventListener("DOMContentLoaded", () => {
     };
   }
 
+  function renderStreaksSection(streaksSummary) {
+    if (!streaksSummary || !streaksListEl) {
+      return;
+    }
+
+    const doneStrk = Number(streaksSummary.streaksDoneCount) || 0;
+    const totalStrk = Number(streaksSummary.streaksTotalCount) || 0;
+    if (streaksProgressPill) {
+      streaksProgressPill.textContent = doneStrk + "/" + totalStrk + " streak đã cho điểm";
+    }
+
+    const bs = streaksSummary.bonusStamps || { current: 0, total: 12, bonusPoints: 1000 };
+    const curStamps = Math.max(0, Number(bs.current) || 0);
+    const maxStamps = Math.max(1, Number(bs.total) || 12);
+    const bonusPts = Number(bs.bonusPoints) || 1000;
+    if (stampsTitleEl) {
+      stampsTitleEl.textContent = formatNum(bonusPts) + " BONUS · Tem tích lũy: " + curStamps + "/" + maxStamps + " ★";
+    }
+    if (stampsSubEl) {
+      const rem = Math.max(0, maxStamps - curStamps);
+      stampsSubEl.textContent = rem > 0
+        ? "Còn " + rem + " tem nữa nhận ngay +" + formatNum(bonusPts) + " điểm (mỗi chuỗi đủ 7 ngày = +1 tem + thưởng mốc ngày 7)"
+        : "Đã đủ " + maxStamps + "/" + maxStamps + " tem — đủ điều kiện nổ hũ +" + formatNum(bonusPts) + " điểm!";
+    }
+    if (stampsDotsEl) {
+      stampsDotsEl.innerHTML = "";
+      for (let i = 1; i <= maxStamps; i++) {
+        const d = document.createElement("span");
+        d.className = "stamp-dot" + (i <= curStamps ? " filled" : "");
+        d.textContent = "★";
+        d.title = "Tem " + i + "/" + maxStamps;
+        stampsDotsEl.appendChild(d);
+      }
+    }
+
+    streaksListEl.innerHTML = "";
+    const items = Array.isArray(streaksSummary.items) ? streaksSummary.items : [];
+    items.forEach(st => {
+      const card = document.createElement("div");
+      const statusCls = !st.isEnabled ? "is-off" : (st.isCompletedToday ? "is-done" : "is-warn");
+      card.className = "streak-card " + statusCls;
+
+      const top = document.createElement("div");
+      top.className = "streak-top";
+
+      const nameWrap = document.createElement("div");
+      nameWrap.className = "streak-name-wrap";
+      const dot = document.createElement("span");
+      dot.className = "streak-dot-status";
+      const nm = document.createElement("span");
+      nm.className = "streak-name";
+      nm.textContent = st.name;
+      nameWrap.appendChild(dot);
+      nameWrap.appendChild(nm);
+
+      const pill = document.createElement("span");
+      pill.className = "streak-pts-pill";
+      pill.textContent = st.badgeText || (st.isCompletedToday ? ("+" + st.todayStepPoints + " đ") : ("Chưa nhận · +" + st.todayStepPoints + " đ"));
+
+      top.appendChild(nameWrap);
+      top.appendChild(pill);
+
+      // 7-day visual step dots (exact match to Microsoft Rewards UI)
+      const track = document.createElement("div");
+      track.className = "streak-steps-track";
+      const sched = Array.isArray(st.dailyPoints) && st.dailyPoints.length > 0 ? st.dailyPoints : [5, 5, 5, 5, 5, 5, 100];
+      const totalDays = sched.length;
+      const activeDay = Math.min(totalDays, Math.max(1, Number(st.dayNumber) || 1));
+
+      for (let d = 1; d <= totalDays; d++) {
+        const stepEl = document.createElement("span");
+        const stepVal = sched[d - 1] || 0;
+        const isLast = d === totalDays;
+        if (d < activeDay) {
+          stepEl.className = "st-step past-done";
+          stepEl.textContent = "✓";
+        } else if (d === activeDay) {
+          stepEl.className = "st-step " + (st.isCompletedToday ? "today-done" : "today-active") + (isLast ? " finale" : "");
+          stepEl.textContent = (st.isCompletedToday ? "✓+" : "+") + stepVal;
+        } else if (isLast) {
+          stepEl.className = "st-step finale";
+          stepEl.textContent = "★" + stepVal;
+        } else {
+          stepEl.className = "st-step";
+          stepEl.textContent = String(d);
+        }
+        track.appendChild(stepEl);
+      }
+
+      const metaRow = document.createElement("div");
+      metaRow.className = "streak-meta-row";
+      const daySpan = document.createElement("span");
+      daySpan.textContent = "Ngày " + activeDay + "/" + totalDays;
+      const actSpan = document.createElement("span");
+      actSpan.textContent = st.activityLabel || ((st.activitiesCompleted || 0) + "/" + (st.activitiesTotal || 1));
+      metaRow.appendChild(daySpan);
+      metaRow.appendChild(actSpan);
+
+      const noteDiv = document.createElement("div");
+      noteDiv.className = "streak-source-note";
+      noteDiv.textContent = st.accountingNote || "";
+
+      card.appendChild(top);
+      card.appendChild(track);
+      card.appendChild(metaRow);
+      card.appendChild(noteDiv);
+      streaksListEl.appendChild(card);
+    });
+
+    const extraStreakPts = Number(streaksSummary.standaloneStreakPointsToday) || 0;
+    const pendingStreakPts = Number(streaksSummary.pendingAchievablePointsToday) || 0;
+    if (streaksFootTextEl) {
+      streaksFootTextEl.textContent = pendingStreakPts > 0
+        ? "Điểm cộng riêng từ Streak ngoài 10 tác vụ bên dưới (còn +" + pendingStreakPts + "đ streak chưa làm hôm nay)"
+        : "Đã nhận tối đa các mốc điểm Streak khả dụng trong ngày hôm nay";
+    }
+    if (streaksFootPtsEl) {
+      streaksFootPtsEl.textContent = "+" + formatNum(extraStreakPts) + " đ riêng";
+    }
+  }
+
   function renderSummary(summary) {
     if (!summary || !Array.isArray(summary.features)) {
       return;
+    }
+
+    if (summary.streaksSummary) {
+      renderStreaksSection(summary.streaksSummary);
     }
 
     if (levelPillEl && summary.levelName) {
@@ -151,15 +291,17 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const grandTotal = Number(summary.grandTotalToday) || 0;
     const featuresSum = Number(summary.featuresPointsSum) || 0;
+    const standaloneStreakPts = Number(summary.standaloneStreakPointsToday) || 0;
     const otherBonus = Number(summary.otherBonusPoints) || 0;
 
     if (heroTodayTotal) {
       heroTodayTotal.textContent = "+" + formatNum(grandTotal) + " điểm";
     }
     if (heroTodaySub) {
-      heroTodaySub.textContent = otherBonus > 0
-        ? "Từ 10 tính năng: +" + formatNum(featuresSum) + "đ · Thưởng khác: +" + formatNum(otherBonus) + "đ"
-        : "Tổng hợp trực tiếp từ 10 tính năng trong ngày";
+      const subParts = ["10 tác vụ: +" + formatNum(featuresSum) + "đ"];
+      if (standaloneStreakPts > 0) subParts.push("Streak riêng: +" + formatNum(standaloneStreakPts) + "đ");
+      if (otherBonus > 0) subParts.push("Thưởng mốc khác: +" + formatNum(otherBonus) + "đ");
+      heroTodaySub.textContent = subParts.join(" · ");
     }
 
     if (heroAccountBalance) {
@@ -191,8 +333,11 @@ document.addEventListener("DOMContentLoaded", () => {
       const parts = summary.features
         .filter(f => !f.isUtility && Number(f.points) > 0)
         .map(f => f.name.split(" (")[0] + " (+" + f.points + "đ)");
+      if (standaloneStreakPts > 0) {
+        parts.push("Streak riêng (+" + standaloneStreakPts + "đ)");
+      }
       if (otherBonus > 0) {
-        parts.push("Khác (+" + otherBonus + "đ)");
+        parts.push("Thưởng mốc khác (+" + otherBonus + "đ)");
       }
       grandTotalFormula.textContent = parts.length > 0
         ? parts.join(" · ")
