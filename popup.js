@@ -72,6 +72,27 @@ document.addEventListener("DOMContentLoaded", () => {
     tabBtnSettings.addEventListener("click", () => switchViewTab("settings"));
   }
 
+  // Interactive Linear / Raycast cursor-tracked radial spotlight on task cards
+  const quickGridEl = document.getElementById("quickGrid");
+  if (quickGridEl) {
+    let rafPending = false;
+    let lastEvt = null;
+    quickGridEl.addEventListener("pointermove", evt => {
+      lastEvt = evt;
+      if (rafPending) return;
+      rafPending = true;
+      requestAnimationFrame(() => {
+        rafPending = false;
+        if (!lastEvt) return;
+        allTaskBtns.forEach(card => {
+          const rect = card.getBoundingClientRect();
+          card.style.setProperty("--mx", (lastEvt.clientX - rect.left) + "px");
+          card.style.setProperty("--my", (lastEvt.clientY - rect.top) + "px");
+        });
+      });
+    });
+  }
+
   const langBtns = document.querySelectorAll("[data-lang]");
   const ratioItem = document.getElementById("ratioItem");
   const viRatioInput = document.getElementById("viRatio");

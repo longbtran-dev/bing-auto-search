@@ -10,19 +10,24 @@
 </head>
 
 <body>
+    <div class="ambient-grid" aria-hidden="true"></div>
+    <div class="ambient-beam" aria-hidden="true"></div>
+
     <div class="app">
-        <!-- Top Workspace Bar -->
+        <!-- Top Workspace Header -->
         <header class="header">
             <div class="logo-section">
-                <div class="logo-icon">
-                    <img src="icons/icon128.png" alt="Bing Auto Search" class="logo-img">
+                <div class="logo-ring">
+                    <div class="logo-icon">
+                        <img src="icons/icon128.png" alt="Bing Auto Search" class="logo-img">
+                    </div>
                 </div>
                 <div class="brand-meta">
                     <div class="brand-row">
                         <h1 class="app-title">Bing Auto Search</h1>
                         <span class="version-chip" id="appVersion">v2.4.0</span>
                     </div>
-                    <p class="app-subtitle">Microsoft Rewards Workspace</p>
+                    <p class="app-subtitle">Rewards Automation Suite</p>
                 </div>
             </div>
             <div class="status-badge" id="statusBadge">
@@ -31,77 +36,88 @@
             </div>
         </header>
 
-        <!-- Cycle Progress Bar -->
-        <section class="progress-section" id="progressSection">
-            <div class="progress-info">
-                <span class="progress-label">Tiến trình phiên</span>
-                <div class="progress-metrics">
-                    <span class="progress-count" id="progressCount">0 / 30</span>
-                    <span class="progress-sep">·</span>
-                    <span id="progressPercent">0%</span>
+        <!-- Hero Telemetry & Primary Action Card (Double-Bezel) -->
+        <section class="hero-shell" id="progressSection">
+            <div class="hero-card">
+                <div class="progress-info">
+                    <div class="progress-left">
+                        <span class="progress-label">Tiến trình phiên</span>
+                        <span class="mode-pill-mini" id="modeQuickHint">Chế độ: Desktop</span>
+                    </div>
+                    <div class="progress-metrics">
+                        <span class="progress-count" id="progressCount">0 / 30</span>
+                        <span class="percent-pill" id="progressPercent">0%</span>
+                    </div>
                 </div>
-            </div>
-            <div class="progress-bar">
-                <div class="progress-fill" id="progressFill"></div>
-            </div>
-            <div class="progress-details">
-                <span id="modeQuickHint">Chế độ: Desktop</span>
-                <span id="progressETA">--</span>
+
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progressFill"></div>
+                </div>
+
+                <div class="progress-details">
+                    <span class="eta-label">Ước tính thời gian</span>
+                    <span id="progressETA">--</span>
+                </div>
+
+                <div class="hero-cta-wrap">
+                    <button class="btn-primary" id="startBtn">
+                        <div class="btn-main-content">
+                            <span class="play-capsule">
+                                <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+                                    <path d="M4.8 3L12.8 8l-8 5V3z" fill="currentColor" />
+                                </svg>
+                            </span>
+                            <span>Chạy tất cả tác vụ</span>
+                        </div>
+                        <kbd class="kbd-hint">AUTO</kbd>
+                    </button>
+
+                    <button class="btn-danger hidden" id="stopBtn">
+                        <div class="btn-main-content">
+                            <span class="stop-capsule">
+                                <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+                                    <rect x="3.5" y="3.5" width="9" height="9" rx="1.8" fill="currentColor" />
+                                </svg>
+                            </span>
+                            <span id="stopBtnLabel">Dừng tác vụ đang chạy</span>
+                        </div>
+                    </button>
+                </div>
+
+                <div class="live-task-banner hidden" id="liveTaskBanner"></div>
+
+                <div class="mode-badge hidden" id="modeBadge">
+                    <span class="mode-dot"></span>
+                    <span id="modeBadgeText">Chế độ Desktop</span>
+                </div>
             </div>
         </section>
 
-        <!-- Linear View Switcher -->
+        <!-- Linear Glass View Switcher -->
         <nav class="view-tabs" role="tablist">
             <button class="view-tab active" id="tabBtnActions" data-view-tab="actions" role="tab" aria-selected="true">
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-                    <path d="M9.2 1.5L3.5 9h4.1l-.8 5.5L12.5 7H8.4l.8-5.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                    <path d="M9.2 1.5L3.5 9h4.1l-.8 5.5L12.5 7H8.4l.8-5.5z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" />
                 </svg>
-                <span>Tác vụ</span>
+                <span>Tác vụ 1-Click</span>
             </button>
             <button class="view-tab" id="tabBtnSettings" data-view-tab="settings" role="tab" aria-selected="false">
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-                    <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-                    <circle cx="5.5" cy="4.5" r="1.5" fill="#08090a" stroke="currentColor" stroke-width="1.4" />
-                    <circle cx="10.5" cy="8" r="1.5" fill="#08090a" stroke="currentColor" stroke-width="1.4" />
-                    <circle cx="6.5" cy="11.5" r="1.5" fill="#08090a" stroke="currentColor" stroke-width="1.4" />
+                    <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+                    <circle cx="5.5" cy="4.5" r="1.6" fill="#0c0e14" stroke="currentColor" stroke-width="1.45" />
+                    <circle cx="10.5" cy="8" r="1.6" fill="#0c0e14" stroke="currentColor" stroke-width="1.45" />
+                    <circle cx="6.5" cy="11.5" r="1.6" fill="#0c0e14" stroke="currentColor" stroke-width="1.45" />
                 </svg>
                 <span>Cấu hình</span>
             </button>
         </nav>
 
-        <!-- VIEW 1: ACTIONS & 1-CLICK TASKS -->
+        <!-- VIEW 1: 1-CLICK MODULES -->
         <main class="view-panel" id="panelActions">
             <div class="quick-actions-section">
-                <button class="btn-primary" id="startBtn">
-                    <div class="btn-main-content">
-                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                            <path d="M4.5 3.2L12.5 8l-8 4.8V3.2z" fill="currentColor" />
-                        </svg>
-                        <span>Chạy tất cả tác vụ</span>
-                    </div>
-                    <kbd class="kbd-hint">Full</kbd>
-                </button>
-
-                <button class="btn-danger hidden" id="stopBtn">
-                    <div class="btn-main-content">
-                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                            <rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor" />
-                        </svg>
-                        <span id="stopBtnLabel">Dừng tác vụ đang chạy</span>
-                    </div>
-                </button>
-
-                <div class="live-task-banner hidden" id="liveTaskBanner"></div>
-
-                <!-- Mode Notice (shown when Mobile / Both) -->
-                <div class="mode-badge hidden" id="modeBadge">
-                    <span class="mode-dot"></span>
-                    <span id="modeBadgeText">Chế độ Desktop</span>
-                </div>
-
                 <div class="quick-header">
-                    <span class="quick-title">Chạy lẻ từng mục</span>
-                    <button class="btn-refresh-mini" id="syncOverviewBtn" title="Đồng bộ lại tiến độ trên Microsoft Rewards">
+                    <span class="quick-title">Bảng điều khiển tác vụ lẻ</span>
+                    <button class="btn-refresh-mini" id="syncOverviewBtn" title="Đồng bộ tiến độ điểm trên Microsoft Rewards">
                         <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
                             <path d="M13.5 8a5.5 5.5 0 1 1-1.45-3.72M13.5 2.5v2.6h-2.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
                         </svg>
@@ -109,136 +125,156 @@
                     </button>
                 </div>
 
-                <div class="quick-grid">
-                    <button class="task-btn state-idle" id="btnCheckIn" data-task-key="checkin">
-                        <div class="task-btn-top">
+                <div class="quick-grid" id="quickGrid">
+                    <button class="task-btn state-idle" id="btnCheckIn" data-task-key="checkin" data-accent="cyan">
+                        <div class="task-icon-box">
                             <svg class="task-icon" viewBox="0 0 16 16" fill="none">
-                                <rect x="2.25" y="3" width="11.5" height="10.5" rx="2" stroke="currentColor" stroke-width="1.4" />
-                                <path d="M5 1.75v2.5M11 1.75v2.5M2.25 6.25h11.5M5.75 9.75l1.5 1.5 3-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                                <rect x="2.25" y="3" width="11.5" height="10.5" rx="2" stroke="currentColor" stroke-width="1.45" />
+                                <path d="M5 1.75v2.5M11 1.75v2.5M2.25 6.25h11.5M5.75 9.75l1.5 1.5 3-3" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
                             </svg>
+                        </div>
+                        <div class="task-meta">
                             <span class="task-name">Check-In</span>
-                            <span class="task-state-dot"></span>
+                            <div class="task-status" id="st-checkin">Sẵn sàng</div>
                         </div>
-                        <div class="task-status" id="st-checkin">Sẵn sàng</div>
+                        <span class="task-state-dot"></span>
                     </button>
 
-                    <button class="task-btn state-idle" id="btnReadToEarn" data-task-key="readtoearn">
-                        <div class="task-btn-top">
+                    <button class="task-btn state-idle" id="btnReadToEarn" data-task-key="readtoearn" data-accent="amber">
+                        <div class="task-icon-box">
                             <svg class="task-icon" viewBox="0 0 16 16" fill="none">
-                                <rect x="2.5" y="2.25" width="11" height="11.5" rx="1.8" stroke="currentColor" stroke-width="1.4" />
-                                <path d="M5.25 5.5h5.5M5.25 8h5.5M5.25 10.5h3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                                <rect x="2.5" y="2.25" width="11" height="11.5" rx="1.8" stroke="currentColor" stroke-width="1.45" />
+                                <path d="M5.25 5.5h5.5M5.25 8h5.5M5.25 10.5h3.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
                             </svg>
+                        </div>
+                        <div class="task-meta">
                             <span class="task-name">Đọc báo</span>
-                            <span class="task-state-dot"></span>
+                            <div class="task-status" id="st-readtoearn">Sẵn sàng</div>
                         </div>
-                        <div class="task-status" id="st-readtoearn">Sẵn sàng</div>
+                        <span class="task-state-dot"></span>
                     </button>
 
-                    <button class="task-btn state-idle" id="btnDailySet" data-task-key="dailyset">
-                        <div class="task-btn-top">
+                    <button class="task-btn state-idle" id="btnDailySet" data-task-key="dailyset" data-accent="violet">
+                        <div class="task-icon-box">
                             <svg class="task-icon" viewBox="0 0 16 16" fill="none">
-                                <path d="M8 2L2.25 5.25 8 8.5l5.75-3.25L8 2zM2.25 8.25L8 11.5l5.75-3.25M2.25 11.25L8 14.5l5.75-3.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                                <path d="M8 2L2.25 5.25 8 8.5l5.75-3.25L8 2zM2.25 8.25L8 11.5l5.75-3.25M2.25 11.25L8 14.5l5.75-3.25" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
                             </svg>
+                        </div>
+                        <div class="task-meta">
                             <span class="task-name">Daily Set</span>
-                            <span class="task-state-dot"></span>
+                            <div class="task-status" id="st-dailyset">Sẵn sàng</div>
                         </div>
-                        <div class="task-status" id="st-dailyset">Sẵn sàng</div>
+                        <span class="task-state-dot"></span>
                     </button>
 
-                    <button class="task-btn state-idle" id="btnQuest" data-task-key="quest">
-                        <div class="task-btn-top">
+                    <button class="task-btn state-idle" id="btnQuest" data-task-key="quest" data-accent="rose">
+                        <div class="task-icon-box">
                             <svg class="task-icon" viewBox="0 0 16 16" fill="none">
-                                <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.4" />
-                                <circle cx="8" cy="8" r="2.25" stroke="currentColor" stroke-width="1.4" />
+                                <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.45" />
+                                <circle cx="8" cy="8" r="2.25" stroke="currentColor" stroke-width="1.45" />
                             </svg>
+                        </div>
+                        <div class="task-meta">
                             <span class="task-name">Làm Quest</span>
-                            <span class="task-state-dot"></span>
+                            <div class="task-status" id="st-quest">Sẵn sàng</div>
                         </div>
-                        <div class="task-status" id="st-quest">Sẵn sàng</div>
+                        <span class="task-state-dot"></span>
                     </button>
 
-                    <button class="task-btn state-idle" id="btnExploreBing" data-task-key="explore">
-                        <div class="task-btn-top">
+                    <button class="task-btn state-idle" id="btnExploreBing" data-task-key="explore" data-accent="teal">
+                        <div class="task-icon-box">
                             <svg class="task-icon" viewBox="0 0 16 16" fill="none">
-                                <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.4" />
-                                <path d="M10.4 5.6L9.1 9.1 5.6 10.4 6.9 6.9l3.5-1.3z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                                <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.45" />
+                                <path d="M10.4 5.6L9.1 9.1 5.6 10.4 6.9 6.9l3.5-1.3z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" />
                             </svg>
+                        </div>
+                        <div class="task-meta">
                             <span class="task-name">Explore Bing</span>
-                            <span class="task-state-dot"></span>
+                            <div class="task-status" id="st-explore">Sẵn sàng</div>
                         </div>
-                        <div class="task-status" id="st-explore">Sẵn sàng</div>
+                        <span class="task-state-dot"></span>
                     </button>
 
-                    <button class="task-btn state-idle" id="btnVisualSearch" data-task-key="visualsearch">
-                        <div class="task-btn-top">
+                    <button class="task-btn state-idle" id="btnVisualSearch" data-task-key="visualsearch" data-accent="indigo">
+                        <div class="task-icon-box">
                             <svg class="task-icon" viewBox="0 0 16 16" fill="none">
-                                <path d="M2.5 5.25V4A1.5 1.5 0 0 1 4 2.5h1.25M10.75 2.5H12A1.5 1.5 0 0 1 13.5 4v1.25M13.5 10.75V12a1.5 1.5 0 0 1-1.5 1.5h-1.25M5.25 13.5H4A1.5 1.5 0 0 1 2.5 12v-1.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-                                <circle cx="8" cy="8" r="2.25" stroke="currentColor" stroke-width="1.4" />
+                                <path d="M2.5 5.25V4A1.5 1.5 0 0 1 4 2.5h1.25M10.75 2.5H12A1.5 1.5 0 0 1 13.5 4v1.25M13.5 10.75V12a1.5 1.5 0 0 1-1.5 1.5h-1.25M5.25 13.5H4A1.5 1.5 0 0 1 2.5 12v-1.25" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+                                <circle cx="8" cy="8" r="2.25" stroke="currentColor" stroke-width="1.45" />
                             </svg>
+                        </div>
+                        <div class="task-meta">
                             <span class="task-name">Visual Search</span>
-                            <span class="task-state-dot"></span>
+                            <div class="task-status" id="st-visualsearch">Sẵn sàng</div>
                         </div>
-                        <div class="task-status" id="st-visualsearch">Sẵn sàng</div>
+                        <span class="task-state-dot"></span>
                     </button>
 
-                    <button class="task-btn state-idle" id="btnStreakPerk" data-task-key="streakperk">
-                        <div class="task-btn-top">
+                    <button class="task-btn state-idle" id="btnStreakPerk" data-task-key="streakperk" data-accent="emerald">
+                        <div class="task-icon-box">
                             <svg class="task-icon" viewBox="0 0 16 16" fill="none">
-                                <path d="M8 2L3 4.2v3.6c0 3.1 2.1 5.4 5 6.2 2.9-.8 5-3.1 5-6.2V4.2L8 2z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-                                <path d="M5.8 8l1.5 1.5 3-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                                <path d="M8 2L3 4.2v3.6c0 3.1 2.1 5.4 5 6.2 2.9-.8 5-3.1 5-6.2V4.2L8 2z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" />
+                                <path d="M5.8 8l1.5 1.5 3-3" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
                             </svg>
+                        </div>
+                        <div class="task-meta">
                             <span class="task-name">Streak & Perk</span>
-                            <span class="task-state-dot"></span>
+                            <div class="task-status" id="st-streakperk">Sẵn sàng</div>
                         </div>
-                        <div class="task-status" id="st-streakperk">Sẵn sàng</div>
+                        <span class="task-state-dot"></span>
                     </button>
 
-                    <button class="task-btn state-idle" id="btnClaimPoints" data-task-key="claim">
-                        <div class="task-btn-top">
+                    <button class="task-btn state-idle" id="btnClaimPoints" data-task-key="claim" data-accent="gold">
+                        <div class="task-icon-box">
                             <svg class="task-icon" viewBox="0 0 16 16" fill="none">
-                                <path d="M8 2l1.6 3.6L13.5 6l-2.9 2.7.75 3.8L8 10.6 4.65 12.5l.75-3.8L2.5 6l3.9-.4L8 2z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                                <path d="M8 2l1.6 3.6L13.5 6l-2.9 2.7.75 3.8L8 10.6 4.65 12.5l.75-3.8L2.5 6l3.9-.4L8 2z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" />
                             </svg>
+                        </div>
+                        <div class="task-meta">
                             <span class="task-name">Claim Điểm</span>
-                            <span class="task-state-dot"></span>
+                            <div class="task-status" id="st-claim">Sẵn sàng</div>
                         </div>
-                        <div class="task-status" id="st-claim">Sẵn sàng</div>
+                        <span class="task-state-dot"></span>
                     </button>
 
-                    <button class="task-btn state-idle" id="btnSearchPc" data-task-key="searchpc">
-                        <div class="task-btn-top">
+                    <button class="task-btn state-idle" id="btnSearchPc" data-task-key="searchpc" data-accent="blue">
+                        <div class="task-icon-box">
                             <svg class="task-icon" viewBox="0 0 16 16" fill="none">
-                                <rect x="2" y="2.75" width="12" height="8" rx="1.5" stroke="currentColor" stroke-width="1.4" />
-                                <path d="M5.5 13.25h5M8 10.75v2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                                <rect x="2" y="2.75" width="12" height="8" rx="1.5" stroke="currentColor" stroke-width="1.45" />
+                                <path d="M5.5 13.25h5M8 10.75v2.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
                             </svg>
+                        </div>
+                        <div class="task-meta">
                             <span class="task-name">Search PC</span>
-                            <span class="task-state-dot"></span>
+                            <div class="task-status" id="st-searchpc">Sẵn sàng</div>
                         </div>
-                        <div class="task-status" id="st-searchpc">Sẵn sàng</div>
+                        <span class="task-state-dot"></span>
                     </button>
 
-                    <button class="task-btn state-idle" id="btnSearchMobile" data-task-key="searchmobile">
-                        <div class="task-btn-top">
+                    <button class="task-btn state-idle" id="btnSearchMobile" data-task-key="searchmobile" data-accent="purple">
+                        <div class="task-icon-box">
                             <svg class="task-icon" viewBox="0 0 16 16" fill="none">
-                                <rect x="4.5" y="1.75" width="7" height="12.5" rx="1.6" stroke="currentColor" stroke-width="1.4" />
-                                <path d="M7 11.75h2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                                <rect x="4.5" y="1.75" width="7" height="12.5" rx="1.6" stroke="currentColor" stroke-width="1.45" />
+                                <path d="M7 11.75h2" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
                             </svg>
-                            <span class="task-name">Search Mobile</span>
-                            <span class="task-state-dot"></span>
                         </div>
-                        <div class="task-status" id="st-searchmobile">Sẵn sàng</div>
+                        <div class="task-meta">
+                            <span class="task-name">Search Mobile</span>
+                            <div class="task-status" id="st-searchmobile">Sẵn sàng</div>
+                        </div>
+                        <span class="task-state-dot"></span>
                     </button>
                 </div>
             </div>
 
-            <!-- Compact Linear Metrics Strip -->
+            <!-- Telemetry Metrics Strip -->
             <div class="stats-section">
                 <div class="stat-card">
-                    <span class="stat-label">Đã dùng</span>
+                    <span class="stat-label">Từ khóa đã dùng</span>
                     <span class="stat-value" id="usedKeywords">0</span>
                 </div>
                 <div class="stat-card">
-                    <span class="stat-label">Kho từ khóa</span>
-                    <span class="stat-value" id="totalKeywords">0</span>
+                    <span class="stat-label">Tổng kho tổ hợp</span>
+                    <span class="stat-value accent-val" id="totalKeywords">0</span>
                 </div>
             </div>
         </main>
@@ -394,7 +430,7 @@
 
             <!-- Group 3: Full Run Modules -->
             <div class="options-section">
-                <h2 class="section-title">Tự động chạy khi bấm Full</h2>
+                <h2 class="section-title">Tự động chạy khi bấm AUTO</h2>
                 <div class="surface-group">
                     <div class="option-group">
                         <div class="option-label">Daily Set</div>
@@ -484,8 +520,7 @@
 
         <!-- Footer -->
         <footer class="footer">
-            <span>Linear Dark UI</span>
-            <span>·</span>
+            <span class="footer-brand">Bing Rewards Engine</span>
             <span id="keywordPoolInfo">Kho: đang tải...</span>
         </footer>
     </div>
