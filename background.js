@@ -477,7 +477,7 @@ function createDefaultTaskStatuses() {
 
 function createDefaultPointsLedger() {
   return {
-    checkin: { points: 0, maxPoints: null, detail: "" },
+    checkin: { points: 0, maxPoints: null, detail: "", verifiedAppDone: false, checkInPoints: 0, appPromoPoints: 0, source: "" },
     readtoearn: { points: 0, maxPoints: 30, detail: "" },
     dailyset: { points: 0, maxPoints: null, detail: "" },
     quest: { points: 0, maxPoints: null, detail: "" },
@@ -501,7 +501,7 @@ function ensureTodayTaskStatuses() {
   }
 }
 
-function recordTaskPoints(key, { points, addPoints, maxPoints, detail } = {}) {
+function recordTaskPoints(key, { points, addPoints, maxPoints, detail, verifiedAppDone, checkInPoints, appPromoPoints, source } = {}) {
   ensureTodayTaskStatuses();
   if (!searchState.dailyPointsLedger[key]) {
     searchState.dailyPointsLedger[key] = { points: 0, maxPoints: null, detail: "" };
@@ -517,6 +517,18 @@ function recordTaskPoints(key, { points, addPoints, maxPoints, detail } = {}) {
   }
   if (typeof detail === "string" && detail) {
     entry.detail = detail;
+  }
+  if (typeof verifiedAppDone === "boolean") {
+    entry.verifiedAppDone = verifiedAppDone;
+  }
+  if (typeof checkInPoints === "number" && Number.isFinite(checkInPoints)) {
+    entry.checkInPoints = Math.max(0, Math.round(checkInPoints));
+  }
+  if (typeof appPromoPoints === "number" && Number.isFinite(appPromoPoints)) {
+    entry.appPromoPoints = Math.max(0, Math.round(appPromoPoints));
+  }
+  if (typeof source === "string" && source) {
+    entry.source = source;
   }
   chrome.storage.local.set({
     dailyPointsLedger: searchState.dailyPointsLedger,
@@ -552,11 +564,16 @@ async function loadSettings() {
     "taskStatusesDate",
     "activeAccountId",
     "activeDayCycleKey",
+    "oauthTokensByAccount",
     "farmDefaultMigratedV2",
     "smartDefaultMigratedV1",
     "dailyDefaultMigratedV1",
     "visualDefaultMigratedV1"
   ]);
+  if (storageData.oauthTokensByAccount && typeof storageData.oauthTokensByAccount === "object") {
+    _oauthTokensByAccount = { ...storageData.oauthTokensByAccount };
+    _oauthTokensLoaded = true;
+  }
   if (storageData.activeAccountId) {
     searchState.activeAccountId = storageData.activeAccountId;
   }
@@ -2805,7 +2822,8 @@ async function startSearch(runOptions = {}) {
           await injectToast(toastTabId, "📅 Đang Check-In...", 5000);
           const ciRes = await doDailyCheckInAPI(tempVal3);
           if (ciRes?.success) {
-            setTaskStatus("checkin", "done", ciRes.earnedPoints > 0 ? "✅ +" + ciRes.earnedPoints + "đ" : "✅ Đã điểm danh");
+            const ciDisplayPts = ciRes.earnedPoints > 0 ? ciRes.earnedPoints : (ciRes.knownTodayPoints || 0);
+            setTaskStatus("checkin", "done", ciDisplayPts > 0 ? "✅ +" + ciDisplayPts + "đ" : "✅ Đã điểm danh");
           } else if (!searchState.abortSignal) {
             setTaskStatus("checkin", "error", "❌ Lỗi Check-In");
           }
@@ -4018,7 +4036,186 @@ const RTE_AUTH_URL = "https://login.live.com/oauth20_authorize.srf";
 const RTE_REDIRECT_URL = "https://login.live.com/oauth20_desktop.srf";
 const RTE_TOKEN_URL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 const RTE_SCOPE = "service::prod.rewardsplatform.microsoft.com::MBI_SSL";
-async function getRewardsAccessToken() {
+var _oauthTokensByAccount = {};
+var _oauthTokensLoaded = false;
+var _silentAuthAttemptAt = {};
+
+function decodeJwtPayloadSafe(jwt) {
+  if (!jwt || typeof jwt !== "string") return null;
+  try {
+    const parts = jwt.split(".");
+    if (parts.length < 2) return null;
+    return JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+  } catch (e) {
+    return null;
+  }
+}
+
+function isJwtValid(jwt, minRemainingMs = 90000) {
+  if (!jwt || typeof jwt !== "string") return false;
+  const pl = decodeJwtPayloadSafe(jwt);
+  if (!pl) return false;
+  if (!pl.exp) return true;
+  return pl.exp * 1000 > Date.now() + minRemainingMs;
+}
+
+async function ensureOAuthTokensLoaded() {
+  if (_oauthTokensLoaded) return;
+  try {
+    const st = await chrome.storage.local.get(["oauthTokensByAccount"]);
+    if (st?.oauthTokensByAccount && typeof st.oauthTokensByAccount === "object") {
+      _oauthTokensByAccount = { ...st.oauthTokensByAccount, ..._oauthTokensByAccount };
+    }
+  } catch (e) {}
+  _oauthTokensLoaded = true;
+}
+
+async function saveAccountOAuthToken(accountKey, record) {
+  await ensureOAuthTokensLoaded();
+  const key = String(accountKey || searchState.activeAccountId || "").trim() || "default";
+  const prev = _oauthTokensByAccount[key] || {};
+  const merged = {
+    accessToken: record.accessToken || prev.accessToken || "",
+    refreshToken: record.refreshToken || prev.refreshToken || "",
+    expiresAt: record.expiresAt || prev.expiresAt || (Date.now() + 3500000),
+    email: record.email || prev.email || "",
+    jwtSub: record.jwtSub || prev.jwtSub || "",
+    updatedAt: Date.now()
+  };
+  _oauthTokensByAccount[key] = merged;
+  if (merged.accessToken) {
+    _lastKnownToken = merged.accessToken;
+  }
+  if (merged.email) {
+    _lastKnownEmail = merged.email;
+  }
+  const keys = Object.keys(_oauthTokensByAccount);
+  if (keys.length > 25) {
+    keys
+      .sort((a, b) => (_oauthTokensByAccount[a]?.updatedAt || 0) - (_oauthTokensByAccount[b]?.updatedAt || 0))
+      .slice(0, keys.length - 25)
+      .forEach(k => {
+        delete _oauthTokensByAccount[k];
+      });
+  }
+  await chrome.storage.local.set({ oauthTokensByAccount: _oauthTokensByAccount }).catch(() => {});
+  return merged;
+}
+
+async function refreshRewardsTokenSilently(refreshToken, accountKey = "") {
+  if (!refreshToken) return null;
+  try {
+    const params = new URLSearchParams();
+    params.append("grant_type", "refresh_token");
+    params.append("client_id", RTE_CLIENT_ID);
+    params.append("refresh_token", refreshToken);
+    params.append("scope", RTE_SCOPE);
+    const res = await fetch(RTE_TOKEN_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      body: params.toString(),
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!res.ok) {
+      if (res.status === 400 || res.status === 401) {
+        const key = String(accountKey || searchState.activeAccountId || "").trim() || "default";
+        if (_oauthTokensByAccount[key]) {
+          _oauthTokensByAccount[key].refreshToken = "";
+          _oauthTokensByAccount[key].accessToken = "";
+          chrome.storage.local.set({ oauthTokensByAccount: _oauthTokensByAccount }).catch(() => {});
+        }
+      }
+      return null;
+    }
+    const json = await res.json().catch(() => null);
+    if (!json?.access_token) return null;
+    const pl = decodeJwtPayloadSafe(json.access_token);
+    const expiresInSec = Number(json.expires_in) || 3600;
+    await saveAccountOAuthToken(accountKey, {
+      accessToken: json.access_token,
+      refreshToken: json.refresh_token || refreshToken,
+      expiresAt: pl?.exp ? pl.exp * 1000 : Date.now() + expiresInSec * 1000,
+      email: pl?.upn || pl?.preferred_username || pl?.email || "",
+      jwtSub: pl?.oid || pl?.puid || pl?.sub || ""
+    });
+    return json.access_token;
+  } catch (err) {
+    return null;
+  }
+}
+
+async function trySilentOAuthCodeFetch(accountKey = "") {
+  try {
+    const state = crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36);
+    const authUrl =
+      RTE_AUTH_URL +
+      "?response_type=code&client_id=" +
+      RTE_CLIENT_ID +
+      "&redirect_uri=" +
+      encodeURIComponent(RTE_REDIRECT_URL) +
+      "&scope=" +
+      encodeURIComponent(RTE_SCOPE) +
+      "&state=" +
+      state +
+      "&access_type=offline_access&prompt=none";
+    const res = await fetch(authUrl, {
+      method: "GET",
+      credentials: "include",
+      redirect: "follow",
+      cache: "no-store",
+      signal: AbortSignal.timeout(6500)
+    });
+    let redirectCandidate = res?.url || "";
+    if (!redirectCandidate.includes("code=")) {
+      const bodyText = await res.text().catch(() => "");
+      const m = bodyText.match(/https:\/\/login\.live\.com\/oauth20_desktop\.srf\?[^"'\s<>]*code=([^&"'\s<>]+)/i);
+      if (m && m[1]) {
+        return await exchangeCodeForToken(decodeURIComponent(m[1]), accountKey, true);
+      }
+      return null;
+    }
+    if (redirectCandidate.startsWith(RTE_REDIRECT_URL) && redirectCandidate.includes("code=")) {
+      const u = new URL(redirectCandidate);
+      const code = u.searchParams.get("code");
+      if (code) {
+        return await exchangeCodeForToken(code, accountKey, true);
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+
+async function getAccountScopedAppToken(accountKey = "", { allowBackgroundTab = false, forceRefresh = false } = {}) {
+  await ensureOAuthTokensLoaded();
+  const key = String(accountKey || searchState.activeAccountId || "").trim() || "default";
+  const rec = _oauthTokensByAccount[key];
+
+  if (!forceRefresh && rec?.accessToken && isJwtValid(rec.accessToken, 90000)) {
+    _lastKnownToken = rec.accessToken;
+    return rec.accessToken;
+  }
+  if (rec?.refreshToken) {
+    const refreshed = await refreshRewardsTokenSilently(rec.refreshToken, key);
+    if (refreshed) return refreshed;
+  }
+
+  const lastTry = _silentAuthAttemptAt[key] || 0;
+  if (allowBackgroundTab || Date.now() - lastTry > 45000) {
+    _silentAuthAttemptAt[key] = Date.now();
+    const silentTok = await trySilentOAuthCodeFetch(key);
+    if (silentTok) return silentTok;
+  }
+
+  if (allowBackgroundTab) {
+    const tabTok = await getRewardsAccessToken(key);
+    if (tabTok) return tabTok;
+  }
+  return null;
+}
+
+async function getRewardsAccessToken(accountKey = "") {
   console.log("[ReadToEarn] 🔑 Lấy access token qua OAuth...");
   const nowMs = crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36);
   const tempVal = RTE_AUTH_URL + "?response_type=code&client_id=" + RTE_CLIENT_ID + "&redirect_uri=" + encodeURIComponent(RTE_REDIRECT_URL) + "&scope=" + encodeURIComponent(RTE_SCOPE) + "&state=" + nowMs + "&access_type=offline_access";
@@ -4048,7 +4245,7 @@ async function getRewardsAccessToken() {
         clearTimeout(timerId);
         if (tempVal4 && !flag) {
           flag = true;
-          exchangeCodeForToken(tempVal4).then(item3 => item(item3)).catch(() => item(null));
+          exchangeCodeForToken(tempVal4, accountKey).then(item3 => item(item3)).catch(() => item(null));
         } else if (!flag) {
           flag = true;
           item(null);
@@ -4080,28 +4277,42 @@ async function getRewardsAccessToken() {
     });
   });
 }
-async function exchangeCodeForToken(authCode) {
+async function exchangeCodeForToken(authCode, accountKey = "", fastMode = false) {
   const searchParams = new URLSearchParams();
   searchParams.append("grant_type", "authorization_code");
   searchParams.append("client_id", RTE_CLIENT_ID);
   searchParams.append("code", authCode);
   searchParams.append("redirect_uri", RTE_REDIRECT_URL);
-  const response = await fetchWithLagGuard(RTE_TOKEN_URL, {
+  const fetchInit = {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded"
     },
     body: searchParams.toString()
-  }, {
-    label: "TokenExchange",
-    timeoutMs: 15000
-  });
+  };
+  const response = fastMode
+    ? await fetch(RTE_TOKEN_URL, { ...fetchInit, signal: AbortSignal.timeout(8000) }).catch(() => null)
+    : await fetchWithLagGuard(RTE_TOKEN_URL, fetchInit, {
+        label: "TokenExchange",
+        timeoutMs: 15000
+      });
   if (!response || !response.ok) {
     console.error("[ReadToEarn] ❌ Token exchange failed:", response ? response.status : "user stopped");
     return null;
   }
   const jsonData = await response.json();
-  console.log("[ReadToEarn] ✅ Got access token");
+  if (jsonData?.access_token) {
+    const pl = decodeJwtPayloadSafe(jsonData.access_token);
+    const expiresInSec = Number(jsonData.expires_in) || 3600;
+    await saveAccountOAuthToken(accountKey || searchState.activeAccountId || "default", {
+      accessToken: jsonData.access_token,
+      refreshToken: jsonData.refresh_token || "",
+      expiresAt: pl?.exp ? pl.exp * 1000 : Date.now() + expiresInSec * 1000,
+      email: pl?.upn || pl?.preferred_username || pl?.email || "",
+      jwtSub: pl?.oid || pl?.puid || pl?.sub || ""
+    });
+  }
+  console.log("[ReadToEarn] ✅ Got access token" + (jsonData?.refresh_token ? " + refresh_token" : ""));
   return jsonData.access_token;
 }
 async function injectToast(tabId, toastText, durationMs = 5000) {
@@ -4463,31 +4674,487 @@ function generateRandomHex(byteLength = 64) {
   return Array.from(bytes).map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function fetchAppDashboardChannel(accessToken, channel = "SAAndroid", countryCode = "us") {
-  await enableBingAppUA(channel === "SAIOS" ? SAIOS_CHECKIN_UA : SAANDROID_APP_UA);
-  const res = await fetchWithLagGuard(
-    "https://prod.rewardsplatform.microsoft.com/dapi/me?channel=" + encodeURIComponent(channel) + "&options=613",
-    {
+let _appChannelMutex = Promise.resolve();
+async function fetchAppDashboardChannel(accessToken, channel = "SAAndroid", countryCode = "us", options = {}) {
+  const fastUi = Boolean(options.fastUi);
+  const runRequest = async () => {
+    await enableBingAppUA(channel === "SAIOS" ? SAIOS_CHECKIN_UA : SAANDROID_APP_UA);
+    const url = "https://prod.rewardsplatform.microsoft.com/dapi/me?channel=" + encodeURIComponent(channel) + "&options=613";
+    const init = {
       method: "GET",
       headers: getAppPlatformHeaders(accessToken, channel, countryCode)
-    },
-    {
-      label: "AppDashboard/" + channel,
-      timeoutMs: 15000
+    };
+    const res = fastUi
+      ? await fetch(url, { ...init, signal: AbortSignal.timeout(6500) }).catch(() => null)
+      : await fetchWithLagGuard(url, init, {
+          label: "AppDashboard/" + channel,
+          timeoutMs: 15000
+        });
+    if (!res || !res.ok) {
+      return {
+        ok: false,
+        status: res ? res.status : 0,
+        data: null
+      };
     }
-  );
-  if (!res || !res.ok) {
+    const json = await res.json().catch(() => null);
     return {
-      ok: false,
-      status: res ? res.status : 0,
-      data: null
+      ok: Boolean(json?.response),
+      status: res.status,
+      data: json
+    };
+  };
+  const next = _appChannelMutex.then(runRequest, runRequest);
+  _appChannelMutex = next.then(() => {}, () => {});
+  return next;
+}
+
+async function fetchBothAppDashboards(accessToken, countryCode = "us", { fastUi = true, accountKey = "" } = {}) {
+  if (!accessToken) {
+    return { saIos: null, saAndroid: null };
+  }
+  let tok = accessToken;
+  try {
+    let saIos = await fetchAppDashboardChannel(tok, "SAIOS", countryCode, { fastUi });
+    if (!saIos.ok && saIos.status === 401) {
+      const key = String(accountKey || searchState.activeAccountId || "").trim() || "default";
+      const rec = _oauthTokensByAccount[key];
+      if (rec?.refreshToken) {
+        const newTok = await refreshRewardsTokenSilently(rec.refreshToken, key);
+        if (newTok) {
+          tok = newTok;
+          saIos = await fetchAppDashboardChannel(tok, "SAIOS", countryCode, { fastUi });
+        }
+      }
+    }
+    const saAndroid = await fetchAppDashboardChannel(tok, "SAAndroid", countryCode, { fastUi });
+    return { saIos, saAndroid };
+  } finally {
+    await disableBingAppUA();
+  }
+}
+
+function findAppCheckInPromo(dashObj) {
+  const promos = Array.isArray(dashObj?.data?.response?.promotions) ? dashObj.data.response.promotions : [];
+  return promos.find(p => {
+    const t = String(p?.attributes?.type || "").trim().toLowerCase();
+    const oid = String(p?.attributes?.offerid || p?.name || "").trim().toLowerCase();
+    return t === "checkin" || oid === "gamification_sapphire_dailycheckin" || oid.includes("dailycheckin");
+  }) || null;
+}
+
+function isTimestampTodayOrInCycle(timestampMs, tzName, cycleStartMs = 0, cycleEndMs = 0) {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) {
+    return false;
+  }
+  if (cycleStartMs > 0 && cycleEndMs > 0 && timestampMs >= cycleStartMs && timestampMs <= cycleEndMs + 3600000) {
+    return true;
+  }
+  return isSameDateInTimezone(timestampMs, tzName);
+}
+
+function extractAppCheckInPromoDetails(promo, tzName, cycleStartMs = 0, cycleEndMs = 0, fallbackSchedule = [5, 5, 10, 10, 15, 15, 50]) {
+  if (!promo || !promo.attributes) {
+    return {
+      exists: false,
+      isDone: false,
+      doneByComplete: false,
+      doneByTime: false,
+      dayNumber: 1,
+      stepPoints: fallbackSchedule[0] || 5,
+      schedule: fallbackSchedule,
+      lastUpdated: ""
     };
   }
-  const json = await res.json().catch(() => null);
+  const attrs = promo.attributes;
+  const doneByComplete = isAppPromoComplete(promo);
+  const lastUpdMs = Date.parse(attrs.last_updated || "");
+  const doneByTime = isTimestampTodayOrInCycle(lastUpdMs, tzName, cycleStartMs, cycleEndMs);
+  const isDone = Boolean(doneByComplete || doneByTime);
+
+  const dayEntries = [];
+  for (const k of Object.keys(attrs)) {
+    const m = /^day_(\d+)_points$/i.exec(k);
+    if (m) {
+      const dNum = parseInt(m[1], 10);
+      const pts = parseInt(attrs[k], 10);
+      if (dNum > 0 && Number.isFinite(pts) && pts > 0) {
+        dayEntries.push([dNum, pts]);
+      }
+    }
+  }
+  dayEntries.sort((a, b) => a[0] - b[0]);
+  const schedule = dayEntries.length >= 7
+    ? dayEntries.map(x => x[1])
+    : (Array.isArray(fallbackSchedule) && fallbackSchedule.length > 0 ? fallbackSchedule : [5, 5, 10, 10, 15, 15, 50]);
+
+  const rawProg = parseInt(attrs.progress ?? attrs.step, 10);
+  const totalDays = schedule.length || 7;
+  let dayNumber = 1;
+  let stepPoints = schedule[0] || 5;
+
+  if (isDone) {
+    if (Number.isFinite(rawProg) && rawProg > 0) {
+      dayNumber = ((rawProg - 1) % totalDays) + 1;
+    } else if (Number.isFinite(rawProg) && rawProg === 0 && doneByTime) {
+      dayNumber = totalDays;
+    }
+    const directProgPts = parseInt(attrs.pointprogress, 10);
+    stepPoints = Number.isFinite(directProgPts) && directProgPts > 0
+      ? directProgPts
+      : (schedule[dayNumber - 1] || 5);
+  } else {
+    if (Number.isFinite(rawProg) && rawProg >= 0) {
+      dayNumber = (rawProg % totalDays) + 1;
+    }
+    stepPoints = schedule[dayNumber - 1] || 5;
+  }
+
   return {
-    ok: Boolean(json?.response),
-    status: res.status,
-    data: json
+    exists: true,
+    isDone,
+    doneByComplete,
+    doneByTime,
+    dayNumber,
+    stepPoints,
+    schedule,
+    lastUpdated: attrs.last_updated || ""
+  };
+}
+
+function getCycleWindowFromRsc(rscText) {
+  if (!rscText) return { cycleStartMs: 0, cycleEndMs: 0 };
+  const matches = [...rscText.matchAll(/"expiresAt"\s*:\s*"\$?D?(\d{4}-\d{2}-\d{2}T[^"]+)"/g)];
+  for (const m of matches) {
+    const endMs = Date.parse(m[1]);
+    if (Number.isFinite(endMs) && endMs > Date.now() - 300000) {
+      return {
+        cycleStartMs: endMs - 86400000,
+        cycleEndMs: endMs
+      };
+    }
+  }
+  return { cycleStartMs: 0, cycleEndMs: 0 };
+}
+
+function reconcileCheckInFromPointCounters({
+  vm,
+  combinedRsc,
+  userInfo,
+  pcObj,
+  ledger,
+  schedule,
+  flyoutStep,
+  rscCheckIn,
+  rteKnownPoints = 0,
+  rteIsFromApp = false
+}) {
+  let pcSearchPts = parseInt(pcObj?.pc?.progress, 10);
+  let mobSearchPts = parseInt(pcObj?.mobile?.progress, 10);
+  if (!Number.isFinite(pcSearchPts)) {
+    pcSearchPts = parseInt(vm?.flyoutResult?.userStatus?.counters?.PCSearch?.[0]?.pointProgress ?? vm?.flyoutResult?.userStatus?.counters?.PCSearch?.[0]?.attributes?.progress, 10) || 0;
+  }
+  if (!Number.isFinite(mobSearchPts)) {
+    mobSearchPts = parseInt(vm?.flyoutResult?.userStatus?.counters?.MobileSearch?.[0]?.pointProgress ?? vm?.flyoutResult?.userStatus?.counters?.MobileSearch?.[0]?.attributes?.progress, 10) || 0;
+  }
+
+  let nonSearchPointsToday = 0;
+  if (pcObj && Number.isFinite(parseInt(pcObj.dailyOffer, 10))) {
+    nonSearchPointsToday = Math.max(nonSearchPointsToday, parseInt(pcObj.dailyOffer, 10));
+  }
+  if (pcObj && Number.isFinite(parseInt(pcObj.totalPoints, 10))) {
+    nonSearchPointsToday = Math.max(nonSearchPointsToday, parseInt(pcObj.totalPoints, 10) - pcSearchPts - mobSearchPts);
+  }
+  const uiDaily = parseInt(userInfo?.dashboard?.userStatus?.counters?.dailyPoint?.[0]?.pointProgress, 10);
+  if (Number.isFinite(uiDaily)) {
+    nonSearchPointsToday = Math.max(nonSearchPointsToday, uiDaily - pcSearchPts - mobSearchPts);
+  }
+  const flyActQuiz = parseInt(vm?.flyoutResult?.userStatus?.counters?.ActivityAndQuiz?.[0]?.pointProgress, 10);
+  if (Number.isFinite(flyActQuiz)) {
+    nonSearchPointsToday = Math.max(nonSearchPointsToday, flyActQuiz);
+  }
+  const flyDailyPt = parseInt(vm?.flyoutResult?.userStatus?.counters?.DailyPoint?.[0]?.pointProgress, 10);
+  if (Number.isFinite(flyDailyPt)) {
+    nonSearchPointsToday = Math.max(nonSearchPointsToday, flyDailyPt - pcSearchPts - mobSearchPts);
+  }
+
+  if (nonSearchPointsToday < 5) {
+    return { inferredDone: false, inferredPoints: 0, appPoolPoints: nonSearchPointsToday };
+  }
+
+  // Determine today's weekday name (in market time if available, else local) to ignore old Evergreen_<Weekday> cards
+  const todayKey = vm ? getFlyoutTodayKey(vm) : "";
+  let todayWeekday = "";
+  if (todayKey && /^\d{2}\/\d{2}\/\d{4}$/.test(todayKey)) {
+    const [mm, dd, yyyy] = todayKey.split("/").map(Number);
+    todayWeekday = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"][new Date(yyyy, mm - 1, dd).getDay()] || "";
+  } else {
+    todayWeekday = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"][new Date().getDay()] || "";
+  }
+
+  const countedOffers = new Map();
+  const addCompletedWebOffer = (oidRaw, ptsRaw, dateStr, isComp) => {
+    if (!isComp) return;
+    const oid = String(oidRaw || "").trim();
+    const pts = Number(ptsRaw) || 0;
+    if (!oid || pts <= 0) return;
+    const lowerOid = oid.toLowerCase();
+    if (lowerOid.includes("dailycheckin") || lowerOid.includes("readarticle") || lowerOid.includes("msnreadearn")) return;
+    if (dateStr && todayKey && dateStr !== todayKey) return;
+    const evMatch = lowerOid.match(/evergreen_(sunday|monday|tuesday|wednesday|thursday|friday|saturday)/i);
+    if (evMatch && todayWeekday && evMatch[1].toLowerCase() !== todayWeekday) {
+      return;
+    }
+    countedOffers.set(oid, Math.max(countedOffers.get(oid) || 0, pts));
+  };
+
+  if (vm?.flyoutResult) {
+    const dsToday = Array.isArray(vm.flyoutResult.dailySetPromotions?.[todayKey]) ? vm.flyoutResult.dailySetPromotions[todayKey] : [];
+    for (const p of dsToday) {
+      addCompletedWebOffer(p?.offerId || p?.name, p?.pointProgressMax || p?.attributes?.max, todayKey, Boolean(p?.complete));
+    }
+    for (const p of vm.flyoutResult.morePromotions || []) {
+      addCompletedWebOffer(p?.offerId || p?.name, p?.pointProgressMax || p?.attributes?.max, p?.attributes?.date || "", Boolean(p?.complete));
+    }
+    for (const p of vm.flyoutResult.exploreOnBingPromotions || []) {
+      addCompletedWebOffer(p?.offerId || p?.name, p?.pointProgressMax || p?.attributes?.max, "", Boolean(p?.complete));
+    }
+  }
+  if (combinedRsc) {
+    for (const o of extractAllJsonObjectsContaining(combinedRsc, "\"offerId\"")) {
+      addCompletedWebOffer(o?.offerId, o?.points ?? o?.pointProgressMax, o?.date || "", Boolean(o?.isCompleted || o?.complete));
+    }
+  }
+
+  let knownWebPoints = 0;
+  for (const pts of countedOffers.values()) {
+    knownWebPoints += pts;
+  }
+
+  // Bing Search Streak & Visual Search Streak points earned today
+  const bingStreak = combinedRsc ? parsePartnerStreakFromRsc(combinedRsc, "bing") : null;
+  const flyAttrs = vm?.flyoutResult?.dailyCheckInPromotion?.attributes || {};
+  const bingPendingClaim = String(flyAttrs.partner_bing_claimingPending || "").toLowerCase() === "true";
+  if (bingStreak?.isCurrentDayCompleted && !bingPendingClaim) {
+    const bIdx = Math.max(0, (bingStreak.completedDays || 1) - 1);
+    const bPts = Array.isArray(bingStreak.dailyPoints) ? (Number(bingStreak.dailyPoints[bIdx]) || 3) : 3;
+    knownWebPoints += bPts;
+  }
+  const vsStreak = combinedRsc ? parseVisualSearchStreakFromRsc(combinedRsc) : null;
+  if (vsStreak?.isCurrentDayCompleted) {
+    const vIdx = Math.max(0, (vsStreak.completedDays || 1) - 1);
+    const vPts = Array.isArray(vsStreak.dailyPoints) ? (Number(vsStreak.dailyPoints[vIdx]) || 5) : 5;
+    knownWebPoints += vPts;
+  }
+
+  knownWebPoints += (Number(ledger?.quest?.points) || 0) + (Number(ledger?.claim?.points) || 0);
+
+  const appPoolPoints = nonSearchPointsToday - knownWebPoints;
+  if (appPoolPoints < 5) {
+    return { inferredDone: false, inferredPoints: 0, appPoolPoints };
+  }
+
+  const sched = Array.isArray(schedule) && schedule.length > 0 ? schedule : [5, 5, 10, 10, 15, 15, 50];
+  const candidateSteps = [];
+  const pushCand = v => {
+    const n = Number(v);
+    if (Number.isFinite(n) && n >= 5 && !candidateSteps.includes(n)) candidateSteps.push(n);
+  };
+  if (flyoutStep > 0) {
+    pushCand(sched[(flyoutStep - 1) % sched.length]);
+    pushCand(sched[flyoutStep % sched.length]);
+  }
+  if (rscCheckIn) {
+    const rDay = rscCheckIn.currentDay || ((rscCheckIn.completedDays || 0) + 1);
+    if (rDay > 0) pushCand(sched[(rDay - 1) % sched.length]);
+  }
+  [5, 10, 15, 50].forEach(pushCand);
+
+  if (rteIsFromApp) {
+    const remainder = appPoolPoints - (Number(rteKnownPoints) || 0);
+    if (remainder >= 5) {
+      const matched = candidateSteps.find(c => remainder === c) || candidateSteps.find(c => remainder >= c) || 5;
+      return { inferredDone: true, inferredPoints: matched, appPoolPoints };
+    }
+    return { inferredDone: false, inferredPoints: 0, appPoolPoints };
+  }
+
+  // Without App token: Read to Earn is strictly 3*k (0 <= 3*k <= 30)
+  if (appPoolPoints > 30 && appPoolPoints - 30 >= 5) {
+    const minCi = appPoolPoints - 30;
+    const matched = candidateSteps.find(c => (appPoolPoints - c) >= 0 && (appPoolPoints - c) <= 30 && (appPoolPoints - c) % 3 === 0) || minCi;
+    return { inferredDone: true, inferredPoints: matched, appPoolPoints };
+  }
+
+  if (appPoolPoints % 3 !== 0) {
+    const matched = candidateSteps.find(c => appPoolPoints >= c && (appPoolPoints - c) <= 30 && (appPoolPoints - c) % 3 === 0);
+    if (matched) {
+      return { inferredDone: true, inferredPoints: matched, appPoolPoints };
+    }
+  }
+
+  return { inferredDone: false, inferredPoints: 0, appPoolPoints };
+}
+
+function evaluateCheckInMultiSource({
+  saIos = null,
+  saAndroid = null,
+  vm = null,
+  combinedRsc = "",
+  userInfo = null,
+  pcObj = null,
+  ledger = null,
+  statuses = null,
+  rteKnownPoints = 0,
+  rteIsFromApp = false
+} = {}) {
+  const { tzName } = getDeviceTimezone();
+  const { cycleStartMs, cycleEndMs } = getCycleWindowFromRsc(combinedRsc);
+  const rscCheckIn = combinedRsc ? parseCheckInStreakFromRsc(combinedRsc) : null;
+
+  const flyAttrs = vm?.flyoutResult?.dailyCheckInPromotion?.attributes || null;
+  let flyoutSchedule = null;
+  if (flyAttrs?.partner_sapphire_points) {
+    try {
+      const parsedArr = JSON.parse(flyAttrs.partner_sapphire_points);
+      if (Array.isArray(parsedArr) && parsedArr.length > 0) flyoutSchedule = parsedArr.map(Number);
+    } catch (e) {}
+  }
+  const flyoutDone = Boolean(
+    flyAttrs &&
+    (String(flyAttrs.partner_sapphire_completed || "").toLowerCase() === "true" ||
+      (parseInt(flyAttrs.partner_sapphire_titleArg0, 10) >= 1 && parseInt(flyAttrs.partner_sapphire_titleArg1, 10) >= 1))
+  );
+  const flyoutStep = flyAttrs ? (parseInt(flyAttrs.partner_sapphire_currentStep, 10) || 0) : 0;
+
+  const baseSchedule = (Array.isArray(rscCheckIn?.dailyPoints) && rscCheckIn.dailyPoints.length > 0)
+    ? rscCheckIn.dailyPoints
+    : (flyoutSchedule || [5, 5, 10, 10, 15, 15, 50]);
+
+  const iosInfo = saIos?.ok
+    ? extractAppCheckInPromoDetails(findAppCheckInPromo(saIos), tzName, cycleStartMs, cycleEndMs, baseSchedule)
+    : null;
+  const andInfo = saAndroid?.ok
+    ? extractAppCheckInPromoDetails(findAppCheckInPromo(saAndroid), tzName, cycleStartMs, cycleEndMs, baseSchedule)
+    : null;
+
+  let sapphireBonusToday = 0;
+  if (saAndroid?.ok) {
+    const aPromos = Array.isArray(saAndroid.data?.response?.promotions) ? saAndroid.data.response.promotions : [];
+    for (const p of aPromos) {
+      const pType = String(p?.attributes?.type || "").trim().toLowerCase();
+      if (pType !== "sapphire" || !isAppPromoComplete(p)) continue;
+      const updMs = Date.parse(p?.attributes?.last_updated || "");
+      if (isTimestampTodayOrInCycle(updMs, tzName, cycleStartMs, cycleEndMs)) {
+        const pVal = parseInt(p?.attributes?.pointmax || p?.attributes?.pointprogress || p?.attributes?.max, 10) || 0;
+        if (pVal > 0) sapphireBonusToday += pVal;
+      }
+    }
+  }
+
+  const rscDone = Boolean(rscCheckIn && !rscCheckIn.isExpired && rscCheckIn.isCurrentDayCompleted);
+  const ledgerDone = Boolean(ledger?.checkin?.verifiedAppDone);
+
+  // Only use point-math fallback if live App API did NOT explicitly report an uncompleted checkin promo
+  const appExplicitlyNotDone = Boolean(
+    (iosInfo?.exists && !iosInfo.isDone && (!andInfo?.exists || !andInfo.isDone)) ||
+    (!iosInfo && andInfo?.exists && !andInfo.isDone)
+  );
+  const pointRecon = !appExplicitlyNotDone
+    ? reconcileCheckInFromPointCounters({
+        vm,
+        combinedRsc,
+        userInfo,
+        pcObj,
+        ledger,
+        schedule: iosInfo?.schedule || andInfo?.schedule || baseSchedule,
+        flyoutStep,
+        rscCheckIn,
+        rteKnownPoints,
+        rteIsFromApp
+      })
+    : { inferredDone: false, inferredPoints: 0, appPoolPoints: 0 };
+
+  const isDone = Boolean(
+    iosInfo?.isDone ||
+    andInfo?.isDone ||
+    flyoutDone ||
+    rscDone ||
+    ledgerDone ||
+    pointRecon.inferredDone
+  );
+
+  const schedule = iosInfo?.schedule || andInfo?.schedule || baseSchedule;
+  let dayNumber = 1;
+  if (iosInfo?.exists) {
+    dayNumber = iosInfo.dayNumber;
+  } else if (andInfo?.exists) {
+    dayNumber = andInfo.dayNumber;
+  } else if (rscCheckIn && !rscCheckIn.isExpired) {
+    dayNumber = isDone
+      ? (rscCheckIn.completedDays || rscCheckIn.currentDay || 1)
+      : (rscCheckIn.currentDay || ((rscCheckIn.completedDays || 0) + 1));
+  } else if (flyoutStep > 0) {
+    dayNumber = flyoutStep;
+  }
+
+  if (isDone) {
+    const savedTotalPts = Number(ledger?.checkin?.points) || 0;
+    const savedAppPromoPts = Number(ledger?.checkin?.appPromoPoints) || 0;
+    const stepPts =
+      (iosInfo?.isDone ? iosInfo.stepPoints : 0) ||
+      (andInfo?.isDone ? andInfo.stepPoints : 0) ||
+      (rscDone || flyoutDone ? (schedule[Math.max(0, dayNumber - 1)] || 5) : 0) ||
+      pointRecon.inferredPoints ||
+      (Number(ledger?.checkin?.checkInPoints) || 0) ||
+      (schedule[Math.max(0, dayNumber - 1)] || 5);
+
+    const extraSapphire = Math.max(savedAppPromoPts, sapphireBonusToday);
+    const computedPts = stepPts + extraSapphire;
+    const points = Math.max(savedTotalPts, computedPts);
+
+    let sourceTag = "Web";
+    if (iosInfo?.isDone) sourceTag = "SAIOS";
+    else if (andInfo?.isDone) sourceTag = "SAAndroid";
+    else if (ledgerDone) sourceTag = ledger?.checkin?.source || "App";
+    else if (flyoutDone) sourceTag = "Flyout";
+    else if (rscDone) sourceTag = "Earn";
+    else if (pointRecon.inferredDone) sourceTag = "Điểm App";
+
+    const webBugged = Boolean(rscCheckIn && !rscCheckIn.isExpired && !rscCheckIn.isCurrentDayCompleted);
+    const popupText = points > 0
+      ? "✅ +" + points + "đ" + (webBugged && sourceTag !== "Earn" ? " (App)" : "")
+      : "✅ Ngày " + dayNumber + "/7";
+    const doneDetail = extraSapphire > 0
+      ? "Check-In +" + stepPts + "đ · Thẻ App +" + extraSapphire + "đ (" + sourceTag + ")"
+      : (webBugged
+          ? "Đã cộng điểm trên App (" + sourceTag + ") · Ngày " + dayNumber + "/7"
+          : "Đã điểm danh (" + sourceTag + ") · Ngày " + dayNumber + "/7");
+
+    return {
+      isDone: true,
+      points,
+      checkInPoints: stepPts,
+      appPromoPoints: extraSapphire,
+      dayNumber,
+      source: sourceTag,
+      popupText,
+      doneDetail
+    };
+  }
+
+  const expectedPts = schedule[Math.max(0, dayNumber - 1)] || 5;
+  const appVerified = Boolean(saIos?.ok || saAndroid?.ok);
+  return {
+    isDone: false,
+    points: 0,
+    checkInPoints: 0,
+    appPromoPoints: 0,
+    expectedPoints: expectedPts,
+    dayNumber,
+    source: appVerified ? "App" : "Web",
+    popupText: "Chưa làm · Ngày " + dayNumber + "/7",
+    doneDetail: "Chưa điểm danh · Ngày " + dayNumber + "/7 (+" + expectedPts + "đ)"
   };
 }
 
@@ -4634,20 +5301,33 @@ async function hashEmail(email) {
   return Array.from(new Uint8Array(tempVal2)).map(item => item.toString(16).padStart(2, "0")).join("").substring(0, 16);
 }
 async function getValidRewardsAccessToken(forceRefresh = false) {
-  if (!forceRefresh && _lastKnownToken) {
-    try {
-      const payload = JSON.parse(atob(_lastKnownToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-      if (!payload.exp || payload.exp * 1000 > Date.now() + 120000) {
-        return _lastKnownToken;
-      }
-    } catch (err) {}
+  if (!searchState.activeAccountId) {
+    const vm = await fetchFlyoutViewModel().catch(() => null);
+    if (vm) {
+      syncAccountAndCycleContext(vm, "");
+    }
   }
+  const accKey = searchState.activeAccountId || "default";
+  if (!forceRefresh) {
+    const silentTok = await getAccountScopedAppToken(accKey, { allowBackgroundTab: false, forceRefresh: false });
+    if (silentTok) {
+      return silentTok;
+    }
+  } else {
+    await ensureOAuthTokensLoaded();
+    const rec = _oauthTokensByAccount[accKey];
+    if (rec?.refreshToken) {
+      const refreshed = await refreshRewardsTokenSilently(rec.refreshToken, accKey);
+      if (refreshed) return refreshed;
+    }
+  }
+
   let token = null;
   for (let i = 1; i <= 3; i++) {
     if (searchState.abortSignal) {
       break;
     }
-    token = await getRewardsAccessToken();
+    token = await getRewardsAccessToken(accKey);
     if (token) {
       break;
     }
@@ -4657,60 +5337,100 @@ async function getValidRewardsAccessToken(forceRefresh = false) {
   }
   if (token) {
     _lastKnownToken = token;
-    try {
-      const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    const payload = decodeJwtPayloadSafe(token);
+    if (payload) {
       _lastKnownEmail = payload.upn || payload.preferred_username || payload.email || _lastKnownEmail;
-    } catch (err) {}
+    }
   }
   return token;
 }
 
 async function doDailyCheckInAPI(existingToken) {
-  console.log("[DailyCheckIn] 📅 Bắt đầu Daily Check-In chuẩn kênh SAIOS (BingSapphire/startapp)...");
+  console.log("[DailyCheckIn] 📅 Bắt đầu Daily Check-In đa nguồn (SAIOS + SAAndroid + Flyout/Earn)...");
   chrome.action.setBadgeText({
     text: "📅"
   }).catch(() => {});
   chrome.action.setBadgeBackgroundColor({
     color: "#4CAF50"
   }).catch(() => {});
-  searchState.lastStatusText = "📅 Đang kiểm tra Check-In (SAIOS)...";
+  searchState.lastStatusText = "📅 Đang kiểm tra Check-In (App & Web)...";
   broadcastStatus();
   try {
     const { tzName } = getDeviceTimezone();
     const ipCountry = await getIPCountry();
     let countryCode = ipCountry || "us";
 
-    const saiosDash = await fetchAppDashboardChannel(existingToken, "SAIOS", countryCode);
-    if (!saiosDash.ok) {
-      console.error("[DailyCheckIn] ❌ Không lấy được dữ liệu SAIOS:", saiosDash.status || "stopped");
+    // Đối chiếu đồng thời SAIOS, SAAndroid, Flyout và /earn RSC trước khi gửi POST
+    const [saiosDash, saAndroidDash, vm, earnHtml] = await Promise.all([
+      fetchAppDashboardChannel(existingToken, "SAIOS", countryCode),
+      fetchAppDashboardChannel(existingToken, "SAAndroid", countryCode),
+      fetchFlyoutViewModel().catch(() => null),
+      fetch("https://rewards.bing.com/earn", { credentials: "include", cache: "no-store" })
+        .then(r => (r.ok ? r.text() : ""))
+        .catch(() => "")
+    ]);
+
+    if (!saiosDash.ok && !saAndroidDash.ok) {
+      console.error("[DailyCheckIn] ❌ Không lấy được dữ liệu App (SAIOS/SAAndroid):", saiosDash.status || "stopped");
       await disableBingAppUA();
       return {
         success: false,
         earnedPoints: 0,
-        statusCode: saiosDash.status,
-        error: saiosDash.status ? "HTTP " + saiosDash.status : "Đã hủy"
+        statusCode: saiosDash.status || saAndroidDash.status,
+        error: (saiosDash.status || saAndroidDash.status) ? "HTTP " + (saiosDash.status || saAndroidDash.status) : "Đã hủy"
       };
     }
 
-    const profileCountry = String(saiosDash.data?.response?.country || "us").toLowerCase();
-    countryCode = ipCountry || profileCountry || "us";
-    let beforeBalance = Number(saiosDash.data?.response?.balance) || 0;
-    const promotions = Array.isArray(saiosDash.data?.response?.promotions) ? saiosDash.data.response.promotions : [];
-    const checkInPromo = promotions.find(p => {
-      const t = String(p?.attributes?.type || "").trim().toLowerCase();
-      const oid = String(p?.attributes?.offerid || p?.name || "").trim().toLowerCase();
-      return t === "checkin" || oid === "gamification_sapphire_dailycheckin";
-    });
+    const earnRsc = earnHtml ? extractRscStreamText(earnHtml) : "";
+    syncAccountAndCycleContext(vm, earnRsc);
+    const { cycleStartMs, cycleEndMs } = getCycleWindowFromRsc(earnRsc);
 
-    const lastUpdatedMs = Date.parse(checkInPromo?.attributes?.last_updated || "");
-    const alreadyCheckedInToday =
-      isAppPromoComplete(checkInPromo) ||
-      (Number.isFinite(lastUpdatedMs) && isSameDateInTimezone(lastUpdatedMs, tzName));
+    const profileCountry = String(saiosDash.data?.response?.country || saAndroidDash.data?.response?.country || "us").toLowerCase();
+    countryCode = ipCountry || profileCountry || "us";
+    let beforeBalance = Number(saiosDash.data?.response?.balance ?? saAndroidDash.data?.response?.balance) || 0;
+
+    const checkInPromo = findAppCheckInPromo(saiosDash);
+    const androidCheckInPromo = findAppCheckInPromo(saAndroidDash);
+    const rscCheckIn = earnRsc ? parseCheckInStreakFromRsc(earnRsc) : null;
+    const baseSched = Array.isArray(rscCheckIn?.dailyPoints) && rscCheckIn.dailyPoints.length > 0
+      ? rscCheckIn.dailyPoints
+      : [5, 5, 10, 10, 15, 15, 50];
+
+    const iosPre = saiosDash.ok ? extractAppCheckInPromoDetails(checkInPromo, tzName, cycleStartMs, cycleEndMs, baseSched) : null;
+    const andPre = saAndroidDash.ok ? extractAppCheckInPromoDetails(androidCheckInPromo, tzName, cycleStartMs, cycleEndMs, baseSched) : null;
+    const flyAttrs = vm?.flyoutResult?.dailyCheckInPromotion?.attributes;
+    const flyPreDone = Boolean(
+      flyAttrs &&
+      (String(flyAttrs.partner_sapphire_completed || "").toLowerCase() === "true" ||
+        (parseInt(flyAttrs.partner_sapphire_titleArg0, 10) >= 1 && parseInt(flyAttrs.partner_sapphire_titleArg1, 10) >= 1))
+    );
+    const rscPreDone = Boolean(rscCheckIn && !rscCheckIn.isExpired && rscCheckIn.isCurrentDayCompleted);
+
+    const alreadyCheckedInToday = Boolean(iosPre?.isDone || andPre?.isDone || flyPreDone || rscPreDone);
+    let preCreditedStepPts = 0;
+    let verifiedSource = "SAIOS";
+    if (alreadyCheckedInToday) {
+      if (iosPre?.isDone) {
+        preCreditedStepPts = iosPre.stepPoints;
+        verifiedSource = "SAIOS";
+      } else if (andPre?.isDone) {
+        preCreditedStepPts = andPre.stepPoints;
+        verifiedSource = "SAAndroid";
+      } else if (flyPreDone) {
+        const fStep = parseInt(flyAttrs?.partner_sapphire_currentStep, 10) || 1;
+        preCreditedStepPts = baseSched[Math.max(0, (fStep - 1) % baseSched.length)] || 5;
+        verifiedSource = "Flyout";
+      } else if (rscPreDone) {
+        const rStep = rscCheckIn.completedDays || 1;
+        preCreditedStepPts = baseSched[Math.max(0, (rStep - 1) % baseSched.length)] || 5;
+        verifiedSource = "Earn";
+      }
+      console.log("[DailyCheckIn] ✅ Đã xác nhận Check-In hôm nay qua nguồn [" + verifiedSource + "] (+" + preCreditedStepPts + "đ) — bỏ qua gửi POST thừa!");
+    }
 
     let checkInGained = 0;
-    if (alreadyCheckedInToday) {
-      console.log("[DailyCheckIn] ✅ Hôm nay đã Check-In rồi trên SAIOS (last_updated=" + (checkInPromo?.attributes?.last_updated || "complete") + ") — bỏ qua gửi POST thừa!");
-    } else {
+    let confirmedNow = alreadyCheckedInToday;
+    if (!alreadyCheckedInToday) {
       console.log("[DailyCheckIn] 🌍 Country: " + countryCode + " | Balance: " + beforeBalance + " | Đang gửi SAIOS type=103...");
       await enableBingAppUA(SAIOS_CHECKIN_UA);
       const saiosExtraHeaders = {
@@ -4748,6 +5468,7 @@ async function doDailyCheckInAPI(existingToken) {
         if (Number.isFinite(directBal) && directBal > beforeBalance) {
           checkInGained = directBal - beforeBalance;
           beforeBalance = directBal;
+          confirmedNow = true;
         }
       }
 
@@ -4761,12 +5482,13 @@ async function doDailyCheckInAPI(existingToken) {
             if (Number.isFinite(newBal) && newBal > beforeBalance) {
               checkInGained = newBal - beforeBalance;
               beforeBalance = newBal;
+              confirmedNow = true;
               break;
             }
-            const afterPromos = Array.isArray(afterDash.data?.response?.promotions) ? afterDash.data.response.promotions : [];
-            const afterCi = afterPromos.find(p => String(p?.attributes?.type || "").toLowerCase() === "checkin");
-            const afterUpd = Date.parse(afterCi?.attributes?.last_updated || "");
-            if (isAppPromoComplete(afterCi) || (Number.isFinite(afterUpd) && isSameDateInTimezone(afterUpd, tzName))) {
+            const afterInfo = extractAppCheckInPromoDetails(findAppCheckInPromo(afterDash), tzName, cycleStartMs, cycleEndMs, baseSched);
+            if (afterInfo.isDone) {
+              confirmedNow = true;
+              preCreditedStepPts = afterInfo.stepPoints;
               break;
             }
           }
@@ -4774,7 +5496,7 @@ async function doDailyCheckInAPI(existingToken) {
       }
 
       // Dự phòng tương thích cho vùng cũ nếu SAIOS không có chương trình checkin
-      if (!checkInPromo && checkInGained === 0 && !searchState.abortSignal) {
+      if (!checkInPromo && checkInGained === 0 && !confirmedNow && !searchState.abortSignal) {
         await enableBingAppUA(SAANDROID_APP_UA);
         const fbRes = await postRewardsActivity(
           existingToken,
@@ -4800,6 +5522,8 @@ async function doDailyCheckInAPI(existingToken) {
           if (Number.isFinite(fbBal) && fbBal > beforeBalance) {
             checkInGained += fbBal - beforeBalance;
             beforeBalance = fbBal;
+            confirmedNow = true;
+            verifiedSource = "SAAndroid";
           }
         }
       }
@@ -4815,24 +5539,36 @@ async function doDailyCheckInAPI(existingToken) {
       beforeBalance += appPromoPts;
     }
 
-    const totalEarned = checkInGained + appPromoPts;
+    const effectiveCheckInPts = checkInGained > 0 ? checkInGained : preCreditedStepPts;
+    const totalEarnedNow = checkInGained + appPromoPts;
+    const totalKnownToday = Math.max(
+      Number(searchState.dailyPointsLedger?.checkin?.points) || 0,
+      effectiveCheckInPts + Math.max(Number(searchState.dailyPointsLedger?.checkin?.appPromoPoints) || 0, appPromoPts)
+    );
+
     recordTaskPoints("checkin", {
-      addPoints: totalEarned,
+      points: totalKnownToday,
+      checkInPoints: effectiveCheckInPts,
+      appPromoPoints: Math.max(Number(searchState.dailyPointsLedger?.checkin?.appPromoPoints) || 0, appPromoPts),
+      verifiedAppDone: Boolean(confirmedNow || checkInGained > 0),
+      source: verifiedSource,
       detail: appPromoPts > 0
-        ? "SAIOS +" + checkInGained + "đ · App +" + appPromoPts + "đ"
-        : (alreadyCheckedInToday && totalEarned === 0 ? "Đã điểm danh SAIOS" : "Điểm danh SAIOS")
+        ? verifiedSource + " +" + effectiveCheckInPts + "đ · App +" + appPromoPts + "đ"
+        : (alreadyCheckedInToday ? "Đã cộng trên App (" + verifiedSource + ")" : "Điểm danh " + verifiedSource)
     });
-    console.log("[DailyCheckIn] ✅ Hoàn tất Check-In (+" + checkInGained + "đ) & AppPromotions (+" + appPromoPts + "đ)!");
+    console.log("[DailyCheckIn] ✅ Hoàn tất Check-In (+" + checkInGained + "đ mới / " + effectiveCheckInPts + "đ ngày) & AppPromotions (+" + appPromoPts + "đ)!");
     chrome.action.setBadgeText({
       text: "✅"
     }).catch(() => {});
     await disableBingAppUA();
     return {
       success: true,
-      earnedPoints: totalEarned,
-      checkInPoints: checkInGained,
+      earnedPoints: totalEarnedNow,
+      knownTodayPoints: totalKnownToday,
+      checkInPoints: effectiveCheckInPts,
       appPromoPoints: appPromoPts,
       balance: beforeBalance,
+      verifiedSource,
       alreadyDone: alreadyCheckedInToday && appPromoPts === 0
     };
   } catch (err) {
@@ -6825,7 +7561,29 @@ function parseVisualSearchStreakFromRsc(rscText) {
 }
 
 function parseCheckInStreakFromRsc(rscText) {
-  return parsePartnerStreakFromRsc(rscText, "bingapp");
+  if (!rscText) return null;
+  const aliases = ["bingapp", "sapphire", "app", "bingappstreak", "sapphirestreak", "dailycheckin", "checkin"];
+  for (const alias of aliases) {
+    const parsed = parsePartnerStreakFromRsc(rscText, alias);
+    if (parsed) {
+      let isExpired = false;
+      const carrierObjs = extractAllJsonObjectsContaining(rscText, "\"expiresAt\"");
+      for (const c of carrierObjs) {
+        if (c?.streak?.partner === alias && typeof c.expiresAt === "string") {
+          const expMs = Date.parse(c.expiresAt.replace(/^\$D/, ""));
+          if (Number.isFinite(expMs) && expMs <= Date.now()) {
+            isExpired = true;
+          }
+        }
+      }
+      return {
+        ...parsed,
+        isExpired,
+        isCurrentDayCompleted: isExpired ? false : parsed.isCurrentDayCompleted
+      };
+    }
+  }
+  return null;
 }
 
 function syncAccountAndCycleContext(vm, rscText = "") {
@@ -7755,58 +8513,78 @@ async function fetchRewardsQuickOverview(force = false) {
       }
     }
 
-    // 4. Daily Check-In (đọc trực tiếp từ streak "bingapp" trên /earn RSC!)
-    const parsedCheckIn = earnRsc ? parseCheckInStreakFromRsc(earnRsc) : null;
-    if (parsedCheckIn && searchState.taskStatuses.checkin?.state !== "running") {
-      if (parsedCheckIn.isCurrentDayCompleted) {
-        const savedPts = searchState.dailyPointsLedger?.checkin?.points || 0;
-        setTaskStatus(
-          "checkin",
-          "done",
-          savedPts > 0 ? "✅ +" + savedPts + "đ" : "✅ Ngày " + (parsedCheckIn.completedDays || 1) + "/7",
-          false
-        );
-      } else {
-        recordTaskPoints("checkin", { points: 0, detail: "Chưa điểm danh hôm nay" });
-        const ciDay = parsedCheckIn.currentDay || ((parsedCheckIn.completedDays || 0) + 1);
-        setTaskStatus("checkin", "warn", "Chưa làm · Ngày " + ciDay + "/7", false);
+    // 4 & 5. Đồng bộ App (SAIOS + SAAndroid) & Đối chiếu đa nguồn cho Đọc báo + Check-In
+    let saIos = null;
+    let saAndroid = null;
+    const appTok = await getAccountScopedAppToken(searchState.activeAccountId, {
+      allowBackgroundTab: Boolean(force),
+      forceRefresh: false
+    });
+    if (appTok) {
+      const bothDash = await fetchBothAppDashboards(appTok, "us", {
+        fastUi: true,
+        accountKey: searchState.activeAccountId
+      });
+      saIos = bothDash.saIos;
+      saAndroid = bothDash.saAndroid;
+    }
+
+    let rteKnownPts = searchState.dailyPointsLedger?.readtoearn?.points || 0;
+    let rteFromApp = false;
+    if (saAndroid?.ok && searchState.taskStatuses.readtoearn?.state !== "running") {
+      const promos = Array.isArray(saAndroid.data?.response?.promotions) ? saAndroid.data.response.promotions : [];
+      const rPromo = promos.find(p => {
+        const t = String(p?.attributes?.type || "").toLowerCase();
+        const oid = String(p?.attributes?.offerid || p?.name || "").toLowerCase();
+        return t === "msnreadearn" || oid === "enus_readarticle3_30points";
+      });
+      if (rPromo) {
+        const rProg = parseInt(rPromo.attributes?.pointprogress, 10) || 0;
+        const rMax = parseInt(rPromo.attributes?.pointmax, 10) || 30;
+        rteKnownPts = rProg;
+        rteFromApp = true;
+        recordTaskPoints("readtoearn", { points: rProg, maxPoints: rMax });
+        if (isAppPromoComplete(rPromo) || rProg >= rMax) {
+          setTaskStatus("readtoearn", "done", "✅ " + rProg + "/" + rMax + "đ", false);
+        } else if (rProg > 0) {
+          setTaskStatus("readtoearn", "warn", rProg + "/" + rMax + "đ", false);
+        } else {
+          setTaskStatus("readtoearn", "idle", "0/" + rMax + "đ", false);
+        }
       }
     }
 
-    // 5. Read to Earn (nếu có cached token của đúng tài khoản hiện tại thì đồng bộ live SAAndroid)
-    if (searchState.taskStatuses.readtoearn?.state !== "running") {
-      let validTok = null;
-      if (_lastKnownToken) {
-        try {
-          const pl = JSON.parse(atob(_lastKnownToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-          if (!pl.exp || pl.exp * 1000 > Date.now() + 60000) validTok = _lastKnownToken;
-        } catch (e) {}
-      }
-      if (validTok) {
-        try {
-          const saRes = await fetchAppDashboardChannel(validTok, "SAAndroid", "us");
-          await disableBingAppUA();
-          if (saRes.ok) {
-            const promos = Array.isArray(saRes.data?.response?.promotions) ? saRes.data.response.promotions : [];
-            const rPromo = promos.find(p => {
-              const t = String(p?.attributes?.type || "").toLowerCase();
-              const oid = String(p?.attributes?.offerid || p?.name || "").toLowerCase();
-              return t === "msnreadearn" || oid === "enus_readarticle3_30points";
-            });
-            if (rPromo) {
-              const rProg = parseInt(rPromo.attributes?.pointprogress, 10) || 0;
-              const rMax = parseInt(rPromo.attributes?.pointmax, 10) || 30;
-              recordTaskPoints("readtoearn", { points: rProg, maxPoints: rMax });
-              if (isAppPromoComplete(rPromo) || rProg >= rMax) {
-                setTaskStatus("readtoearn", "done", "✅ " + rProg + "/" + rMax + "đ", false);
-              } else if (rProg > 0) {
-                setTaskStatus("readtoearn", "warn", rProg + "/" + rMax + "đ", false);
-              } else {
-                setTaskStatus("readtoearn", "idle", "0/" + rMax + "đ", false);
-              }
-            }
-          }
-        } catch (e) {}
+    if (searchState.taskStatuses.checkin?.state !== "running") {
+      const ciEval = evaluateCheckInMultiSource({
+        saIos,
+        saAndroid,
+        vm,
+        combinedRsc: earnRsc,
+        userInfo: null,
+        pcObj,
+        ledger: searchState.dailyPointsLedger,
+        statuses: searchState.taskStatuses,
+        rteKnownPoints: rteKnownPts,
+        rteIsFromApp: rteFromApp
+      });
+      if (ciEval.isDone) {
+        recordTaskPoints("checkin", {
+          points: ciEval.points,
+          checkInPoints: ciEval.checkInPoints,
+          appPromoPoints: ciEval.appPromoPoints,
+          verifiedAppDone: ciEval.source === "SAIOS" || ciEval.source === "SAAndroid" ? true : undefined,
+          source: ciEval.source,
+          detail: ciEval.doneDetail
+        });
+        setTaskStatus("checkin", "done", ciEval.popupText, false);
+      } else {
+        recordTaskPoints("checkin", {
+          points: 0,
+          checkInPoints: 0,
+          verifiedAppDone: false,
+          detail: ciEval.doneDetail
+        });
+        setTaskStatus("checkin", "warn", ciEval.popupText, false);
       }
     }
 
@@ -7967,18 +8745,20 @@ async function runStandaloneCheckIn() {
       };
     }
     if (res?.success) {
-      const label = res.earnedPoints > 0
-        ? "✅ +" + res.earnedPoints + "đ" + (res.appPromoPoints > 0 ? " (💎+" + res.appPromoPoints + ")" : "")
+      const shownPts = res.earnedPoints > 0 ? res.earnedPoints : (res.knownTodayPoints || 0);
+      const label = shownPts > 0
+        ? "✅ +" + shownPts + "đ" + (res.appPromoPoints > 0 ? " (💎+" + res.appPromoPoints + ")" : (res.earnedPoints === 0 ? " (App)" : ""))
         : "✅ Đã điểm danh";
       setTaskStatus("checkin", "done", label);
       const toastTabId = await findToastTab();
       const msg = res.earnedPoints > 0
-        ? "📅 Check-In SAIOS thành công! +" + res.earnedPoints + " điểm" + (res.appPromoPoints > 0 ? " (gồm +" + res.appPromoPoints + "đ thẻ App)" : "")
-        : "📅 Hôm nay tài khoản đã Check-In rồi (SAIOS)!";
+        ? "📅 Check-In thành công! +" + res.earnedPoints + " điểm" + (res.appPromoPoints > 0 ? " (gồm +" + res.appPromoPoints + "đ thẻ App)" : "")
+        : "📅 Hôm nay tài khoản đã Check-In trên App (" + (res.verifiedSource || "SAIOS") + (shownPts > 0 ? ": +" + shownPts + "đ" : "") + ")!";
       await injectToast(toastTabId, msg, 4000).catch(() => {});
       return {
         success: true,
         earnedPoints: res.earnedPoints || 0,
+        knownTodayPoints: shownPts,
         message: msg
       };
     }
@@ -8258,21 +9038,10 @@ async function runStandaloneStreakPerk() {
   });
 }
 
-async function fetchFullDoneSummary() {
+async function fetchFullDoneSummary(force = false) {
   ensureTodayTaskStatuses();
 
-  // Kiểm tra token OAuth trong bộ nhớ (không bật tab login mới)
-  let validCachedToken = null;
-  if (_lastKnownToken) {
-    try {
-      const payload = JSON.parse(atob(_lastKnownToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-      if (!payload.exp || payload.exp * 1000 > Date.now() + 60000) {
-        validCachedToken = _lastKnownToken;
-      }
-    } catch (e) {}
-  }
-
-  const tasksToFetch = [
+  const webTasksToFetch = [
     fetchFlyoutViewModel(),
     fetch("https://rewards.bing.com/earn", {
       credentials: "include",
@@ -8285,29 +9054,38 @@ async function fetchFullDoneSummary() {
     fetch("https://rewards.bing.com/api/getuserinfo?type=1", {
       credentials: "include",
       cache: "no-store"
-    }).then(async r => (r.ok ? r.json() : null)),
-    validCachedToken ? fetchAppDashboardChannel(validCachedToken, "SAAndroid", "us") : Promise.resolve(null),
-    validCachedToken ? fetchAppDashboardChannel(validCachedToken, "SAIOS", "us") : Promise.resolve(null)
+    }).then(async r => (r.ok ? r.json() : null))
   ];
 
-  const [vmRes, earnRes, dashRes, uiRes, saAndroidRes, saIosRes] = await Promise.allSettled(tasksToFetch);
-  if (validCachedToken) {
-    await disableBingAppUA();
-  }
+  const [vmRes, earnRes, dashRes, uiRes] = await Promise.allSettled(webTasksToFetch);
 
   const vm = vmRes.status === "fulfilled" ? vmRes.value : null;
   const earnHtml = earnRes.status === "fulfilled" ? earnRes.value : "";
   const dashHtml = dashRes.status === "fulfilled" ? dashRes.value : "";
   const userInfo = uiRes.status === "fulfilled" ? uiRes.value : null;
-  const saAndroid = saAndroidRes.status === "fulfilled" ? saAndroidRes.value : null;
-  const saIos = saIosRes.status === "fulfilled" ? saIosRes.value : null;
 
   const earnRsc = earnHtml ? extractRscStreamText(earnHtml) : "";
   const dashRsc = dashHtml ? extractRscStreamText(dashHtml) : "";
   const combinedRsc = earnRsc + "\n" + dashRsc;
 
-  // Đồng bộ tài khoản & chu kỳ ngày trước khi đọc ledger/statuses
+  // Đồng bộ tài khoản & chu kỳ ngày TRƯỚC khi lấy OAuth token theo đúng tài khoản
   syncAccountAndCycleContext(vm, combinedRsc);
+
+  let saIos = null;
+  let saAndroid = null;
+  const validAppToken = await getAccountScopedAppToken(searchState.activeAccountId, {
+    allowBackgroundTab: Boolean(force),
+    forceRefresh: false
+  });
+  if (validAppToken) {
+    const bothApp = await fetchBothAppDashboards(validAppToken, "us", {
+      fastUi: true,
+      accountKey: searchState.activeAccountId
+    });
+    saIos = bothApp.saIos;
+    saAndroid = bothApp.saAndroid;
+  }
+
   const ledger = searchState.dailyPointsLedger || createDefaultPointsLedger();
   const statuses = searchState.taskStatuses || createDefaultTaskStatuses();
 
@@ -8351,6 +9129,10 @@ async function fetchFullDoneSummary() {
     const aBal = Number(saAndroid.data.response.balance);
     if (availablePoints === null || aBal > availablePoints) availablePoints = aBal;
   }
+  if (saIos?.ok && Number.isFinite(Number(saIos.data?.response?.balance))) {
+    const iBal = Number(saIos.data.response.balance);
+    if (availablePoints === null || iBal > availablePoints) availablePoints = iBal;
+  }
 
   // 2. Search PC & Search Mobile exact points
   let pcDone = ledger.searchpc?.points || 0;
@@ -8382,6 +9164,7 @@ async function fetchFullDoneSummary() {
   let rtePts = ledger.readtoearn?.points || 0;
   let rteMax = ledger.readtoearn?.maxPoints || 30;
   let rteDone = statuses.readtoearn?.state === "done" || rtePts >= rteMax;
+  let rteIsFromApp = false;
   if (saAndroid?.ok) {
     const promos = Array.isArray(saAndroid.data?.response?.promotions) ? saAndroid.data.response.promotions : [];
     const readPromo = promos.find(p => {
@@ -8392,39 +9175,51 @@ async function fetchFullDoneSummary() {
     if (readPromo) {
       const pProg = parseInt(readPromo.attributes?.pointprogress, 10);
       const pMax = parseInt(readPromo.attributes?.pointmax, 10);
-      if (Number.isFinite(pProg)) rtePts = pProg;
+      if (Number.isFinite(pProg)) {
+        rtePts = pProg;
+        rteIsFromApp = true;
+      }
       if (Number.isFinite(pMax) && pMax > 0) rteMax = pMax;
       rteDone = isAppPromoComplete(readPromo) || rtePts >= rteMax;
+      recordTaskPoints("readtoearn", { points: rtePts, maxPoints: rteMax });
     }
   }
 
-  // 4. Daily Check-In (SAIOS + /earn RSC bingapp)
-  let ciPts = ledger.checkin?.points || 0;
-  let ciDone = statuses.checkin?.state === "done";
-  let ciDetail = ledger.checkin?.detail || statuses.checkin?.text || "Sẵn sàng";
-  const rscCheckIn = combinedRsc ? parseCheckInStreakFromRsc(combinedRsc) : null;
-  if (rscCheckIn) {
-    ciDone = Boolean(rscCheckIn.isCurrentDayCompleted);
-    if (!ciDone && !saIos?.ok) {
-      ciPts = 0;
-      const ciDay = rscCheckIn.currentDay || ((rscCheckIn.completedDays || 0) + 1);
-      ciDetail = "Chưa điểm danh · Ngày " + ciDay + "/7";
-    } else if (ciDone && (!ciDetail || ciDetail === "Sẵn sàng")) {
-      ciDetail = "Đã điểm danh · Ngày " + (rscCheckIn.completedDays || 1) + "/7";
-    }
-  }
-  if (saIos?.ok) {
-    const { tzName } = getDeviceTimezone();
-    const promos = Array.isArray(saIos.data?.response?.promotions) ? saIos.data.response.promotions : [];
-    const ciPromo = promos.find(p => String(p?.attributes?.type || "").toLowerCase() === "checkin");
-    const lastUpd = Date.parse(ciPromo?.attributes?.last_updated || "");
-    if (isAppPromoComplete(ciPromo) || (Number.isFinite(lastUpd) && isSameDateInTimezone(lastUpd, tzName))) {
-      ciDone = true;
-      if (ciPts === 0) {
-        const stepPts = parseInt(ciPromo?.attributes?.pointprogress || ciPromo?.attributes?.points, 10);
-        if (Number.isFinite(stepPts) && stepPts > 0) ciPts = stepPts;
-      }
-      if (!ledger.checkin?.detail) ciDetail = "Đã điểm danh SAIOS";
+  // 4. Daily Check-In (Đối chiếu đa nguồn: SAIOS + SAAndroid + Flyout + Earn RSC + Bảng điểm App)
+  const ciEval = evaluateCheckInMultiSource({
+    saIos,
+    saAndroid,
+    vm,
+    combinedRsc,
+    userInfo,
+    pcObj,
+    ledger,
+    statuses,
+    rteKnownPoints: rtePts,
+    rteIsFromApp
+  });
+  const ciDone = ciEval.isDone;
+  const ciPts = ciEval.points;
+  const ciDetail = ciEval.doneDetail;
+  if (statuses.checkin?.state !== "running") {
+    if (ciDone) {
+      recordTaskPoints("checkin", {
+        points: ciPts,
+        checkInPoints: ciEval.checkInPoints,
+        appPromoPoints: ciEval.appPromoPoints,
+        verifiedAppDone: ciEval.source === "SAIOS" || ciEval.source === "SAAndroid" ? true : undefined,
+        source: ciEval.source,
+        detail: ciDetail
+      });
+      setTaskStatus("checkin", "done", ciEval.popupText, false);
+    } else {
+      recordTaskPoints("checkin", {
+        points: 0,
+        checkInPoints: 0,
+        verifiedAppDone: false,
+        detail: ciDetail
+      });
+      setTaskStatus("checkin", "warn", ciEval.popupText, false);
     }
   }
 
@@ -8628,10 +9423,10 @@ async function fetchFullDoneSummary() {
       key: "checkin",
       name: "Check-In & Thẻ App",
       accent: "cyan",
-      state: ciDone ? "done" : (statuses.checkin?.state || "idle"),
+      state: ciDone ? "done" : (statuses.checkin?.state === "error" ? "error" : "warn"),
       detail: String(ciDetail).replace(/^[\s✅⏳❌⚠️📅💎]+/u, "").trim() || "Điểm danh SAIOS",
       points: ciPts,
-      maxPoints: null,
+      maxPoints: ciDone ? null : (ciEval.expectedPoints || null),
       badgeWhenZeroDone: "Đã nhận",
       actionType: "DO_CHECK_IN"
     },
@@ -8858,7 +9653,7 @@ chrome.runtime.onMessage.addListener((item, index, sendResponse) => {
       });
       return true;
     case "GET_DONE_SUMMARY":
-      fetchFullDoneSummary().then(summary => {
+      fetchFullDoneSummary(Boolean(item.force)).then(summary => {
         sendResponse(summary);
       }).catch(err => {
         sendResponse({
