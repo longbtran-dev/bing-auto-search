@@ -157,6 +157,22 @@
       display: none;
     }
 
+    .account-pill {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 500;
+      color: #7dd3fc;
+      background: rgba(56, 189, 248, 0.11);
+      border: 1px solid rgba(56, 189, 248, 0.26);
+      border-radius: 5px;
+      padding: 2px 7px;
+      max-width: 220px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: none;
+    }
+
     .header-actions {
       display: flex;
       align-items: center;
@@ -946,6 +962,7 @@
             <div class="title-left">
               <h1>Tổng kết phiên Microsoft Rewards</h1>
               <span class="level-pill" id="levelPill">Level 2</span>
+              <span class="account-pill" id="accountEmailPill"></span>
             </div>
             <div class="header-actions">
               <button class="btn-sync" id="refreshSummaryBtn" title="Đồng bộ lại điểm từ Microsoft Rewards">

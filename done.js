@@ -16,6 +16,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const footerVersionEl = document.getElementById("footerVersion");
 
   const levelPillEl = document.getElementById("levelPill");
+  const accountEmailPillEl = document.getElementById("accountEmailPill");
   const refreshSummaryBtn = document.getElementById("refreshSummaryBtn");
   const refreshSummaryLabel = document.getElementById("refreshSummaryLabel");
   const doneRatioBadge = document.getElementById("doneRatioBadge");
@@ -223,8 +224,12 @@ document.addEventListener("DOMContentLoaded", () => {
           stepEl.textContent = "✓";
         } else if (d === activeDay) {
           stepEl.className = "st-step " + (st.isCompletedToday ? "today-done" : "today-active") + (isLast ? " finale" : "");
-          stepEl.textContent = (st.isCompletedToday ? "✓+" : "+") + stepVal;
-        } else if (isLast) {
+          if (stepVal > 0) {
+            stepEl.textContent = (st.isCompletedToday ? "✓+" : "+") + stepVal;
+          } else {
+            stepEl.textContent = st.isCompletedToday ? "✓" : String(d);
+          }
+        } else if (isLast && stepVal > 0) {
           stepEl.className = "st-step finale";
           stepEl.textContent = "★" + stepVal;
         } else {
@@ -237,7 +242,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const metaRow = document.createElement("div");
       metaRow.className = "streak-meta-row";
       const daySpan = document.createElement("span");
-      daySpan.textContent = "Ngày " + activeDay + "/" + totalDays;
+      daySpan.textContent = st.dayLabel || ("Ngày " + activeDay + "/" + totalDays);
       const actSpan = document.createElement("span");
       actSpan.textContent = st.activityLabel || ((st.activitiesCompleted || 0) + "/" + (st.activitiesTotal || 1));
       metaRow.appendChild(daySpan);
@@ -278,6 +283,15 @@ document.addEventListener("DOMContentLoaded", () => {
     if (levelPillEl && summary.levelName) {
       levelPillEl.textContent = summary.levelName;
       levelPillEl.style.display = "inline-flex";
+    }
+    if (accountEmailPillEl) {
+      if (summary.accountEmail) {
+        accountEmailPillEl.textContent = summary.accountEmail;
+        accountEmailPillEl.title = "Tài khoản đang đồng bộ: " + summary.accountEmail;
+        accountEmailPillEl.style.display = "inline-flex";
+      } else {
+        accountEmailPillEl.style.display = "none";
+      }
     }
 
     const doneCnt = summary.doneFeaturesCount || 0;
