@@ -4,10 +4,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bing Auto Search — Hoàn tất phiên</title>
+  <title>Bing Auto Search — Tổng kết điểm & Tính năng</title>
   <link rel="icon" type="image/png" href="icons/icon48.png" />
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap');
 
     :root {
       --bg-canvas: #06070b;
@@ -35,7 +35,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 24px 16px;
+      padding: 28px 16px;
       position: relative;
       overflow-x: hidden;
     }
@@ -46,25 +46,25 @@
       inset: 0;
       pointer-events: none;
       background-image:
-        linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+        linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
       background-size: 32px 32px;
-      -webkit-mask-image: radial-gradient(ellipse 75% 65% at 50% 25%, #000 10%, transparent 80%);
-      mask-image: radial-gradient(ellipse 75% 65% at 50% 25%, #000 10%, transparent 80%);
+      -webkit-mask-image: radial-gradient(ellipse 80% 65% at 50% 15%, #000 10%, transparent 80%);
+      mask-image: radial-gradient(ellipse 80% 65% at 50% 15%, #000 10%, transparent 80%);
     }
 
     .ambient-beam {
       position: fixed;
-      top: -140px;
+      top: -150px;
       left: 50%;
       transform: translateX(-50%);
-      width: 760px;
-      height: 420px;
+      width: 860px;
+      height: 440px;
       pointer-events: none;
       background:
-        radial-gradient(ellipse 50% 55% at 50% 35%, rgba(99, 102, 241, 0.25), transparent 70%),
-        radial-gradient(ellipse 40% 45% at 28% 25%, rgba(56, 189, 248, 0.14), transparent 70%),
-        radial-gradient(ellipse 40% 45% at 72% 30%, rgba(168, 85, 247, 0.14), transparent 70%);
+        radial-gradient(ellipse 50% 55% at 50% 32%, rgba(99, 102, 241, 0.24), transparent 70%),
+        radial-gradient(ellipse 40% 45% at 25% 22%, rgba(56, 189, 248, 0.13), transparent 70%),
+        radial-gradient(ellipse 40% 45% at 75% 28%, rgba(16, 185, 129, 0.12), transparent 70%);
     }
 
     /* Double-Bezel Machined Glass Shell */
@@ -72,25 +72,26 @@
       position: relative;
       z-index: 1;
       width: 100%;
-      max-width: 500px;
+      max-width: 680px;
       padding: 4px;
-      border-radius: 20px;
+      border-radius: 22px;
       background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.02) 100%);
       border: 1px solid rgba(255, 255, 255, 0.07);
-      box-shadow: 0 28px 64px -16px rgba(0, 0, 0, 0.85);
+      box-shadow: 0 32px 72px -18px rgba(0, 0, 0, 0.85);
     }
 
     .card {
       width: 100%;
       background:
-        radial-gradient(320px circle at 85% 0%, rgba(99, 102, 241, 0.14), transparent 70%),
-        linear-gradient(180deg, #131622 0%, #0b0d14 100%);
+        radial-gradient(380px circle at 85% 0%, rgba(99, 102, 241, 0.13), transparent 70%),
+        linear-gradient(180deg, #121521 0%, #0a0c13 100%);
       border: 1px solid rgba(255, 255, 255, 0.085);
-      border-radius: 16px;
+      border-radius: 18px;
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
       padding: 24px;
     }
 
+    /* Header */
     .header {
       display: flex;
       align-items: center;
@@ -108,8 +109,8 @@
     }
 
     .brand-logo {
-      width: 42px;
-      height: 42px;
+      width: 44px;
+      height: 44px;
       border-radius: 10.5px;
       object-fit: cover;
       display: block;
@@ -125,10 +126,17 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .title-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
     }
 
     .header-info h1 {
-      font-size: 16px;
+      font-size: 17px;
       font-weight: 650;
       letter-spacing: -0.025em;
       background: linear-gradient(180deg, #ffffff 15%, #b8c2db 100%);
@@ -137,11 +145,59 @@
       color: transparent;
     }
 
+    .level-pill {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      color: #a5b4fc;
+      background: rgba(99, 102, 241, 0.14);
+      border: 1px solid rgba(129, 140, 248, 0.28);
+      border-radius: 5px;
+      padding: 2px 6px;
+      display: none;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-sync {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 27px;
+      padding: 0 10px;
+      border-radius: 7px;
+      background: rgba(25, 29, 43, 0.9);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      color: var(--text-secondary);
+      font-family: var(--font-sans);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 160ms var(--ease-spring);
+    }
+
+    .btn-sync:hover:not(:disabled) {
+      background: rgba(36, 42, 62, 0.95);
+      color: #ffffff;
+      border-color: rgba(129, 140, 248, 0.4);
+    }
+
+    .btn-sync:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
     .done-pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 3px 9px;
+      height: 27px;
+      padding: 0 10px;
       border-radius: 999px;
       font-family: var(--font-mono);
       font-size: 10.5px;
@@ -167,145 +223,376 @@
       color: var(--text-secondary);
     }
 
-    /* 2x2 Bento Stat Tiles */
-    .stats {
+    /* Grand Total Hero Cards */
+    .totals-hero {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 10px;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 12px;
       margin-top: 18px;
     }
 
-    .stat {
-      padding: 14px 16px;
+    .total-card {
+      padding: 15px 17px;
+      border-radius: 13px;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .total-card.today-card {
+      background:
+        radial-gradient(220px circle at 100% 0%, rgba(16, 185, 129, 0.18), transparent 72%),
+        linear-gradient(180deg, rgba(20, 32, 31, 0.92) 0%, rgba(12, 19, 21, 0.95) 100%);
+      border-color: rgba(52, 211, 153, 0.34);
+    }
+
+    .total-card.balance-card {
+      background:
+        radial-gradient(220px circle at 100% 0%, rgba(99, 102, 241, 0.2), transparent 72%),
+        linear-gradient(180deg, rgba(22, 26, 42, 0.92) 0%, rgba(13, 15, 25, 0.95) 100%);
+      border-color: rgba(129, 140, 248, 0.32);
+    }
+
+    .total-eyebrow {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .total-big-val {
+      font-family: var(--font-mono);
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+    }
+
+    .today-card .total-big-val {
+      color: #6ee7b7;
+      text-shadow: 0 0 24px rgba(52, 211, 153, 0.28);
+    }
+
+    .balance-card .total-big-val {
+      color: #e0e7ff;
+    }
+
+    .total-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 4-Column Session Strip */
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      margin-top: 12px;
+      background: rgba(15, 18, 28, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.075);
       border-radius: 11px;
-      background: linear-gradient(180deg, rgba(24, 28, 41, 0.85) 0%, rgba(14, 16, 25, 0.9) 100%);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      overflow: hidden;
+    }
+
+    .stat {
+      padding: 10px 13px;
+    }
+
+    .stat + .stat {
+      border-left: 1px solid rgba(255, 255, 255, 0.06);
     }
 
     .stat-label {
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--text-secondary);
-      margin-bottom: 6px;
+      font-size: 10.5px;
+      color: var(--text-muted);
+      margin-bottom: 3px;
     }
 
     .stat-value {
       font-family: var(--font-mono);
-      font-size: 20px;
-      font-weight: 600;
-      letter-spacing: -0.025em;
-      color: #ffffff;
-    }
-
-    .stat:nth-child(1) .stat-value { color: #a5b4fc; }
-    .stat:nth-child(2) .stat-value { color: #7dd3fc; }
-    .stat:nth-child(3) .stat-value { color: #6ee7b7; }
-    .stat:nth-child(4) .stat-value { color: #fcd34d; }
-
-    /* Visual Search Status Card */
-    .feature-status-box {
-      margin-top: 14px;
-      padding: 13px 15px;
-      border-radius: 11px;
-      border: 1px solid rgba(255, 255, 255, 0.09);
-      background: rgba(18, 21, 32, 0.9);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .feature-status-box.success {
-      background: radial-gradient(180px circle at 0% 0%, rgba(16, 185, 129, 0.14), transparent 75%), rgba(16, 24, 24, 0.9);
-      border-color: rgba(52, 211, 153, 0.34);
-    }
-
-    .feature-status-box.warning {
-      background: radial-gradient(180px circle at 0% 0%, rgba(245, 158, 11, 0.14), transparent 75%), rgba(24, 21, 16, 0.9);
-      border-color: rgba(251, 191, 36, 0.38);
-    }
-
-    .feature-status-box.error {
-      background: radial-gradient(180px circle at 0% 0%, rgba(239, 68, 68, 0.15), transparent 75%), rgba(26, 16, 20, 0.9);
-      border-color: rgba(248, 113, 113, 0.42);
-    }
-
-    .feature-status-main {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      min-width: 0;
-    }
-
-    .feature-status-icon {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      margin-top: 5px;
-      background: var(--text-muted);
-      flex-shrink: 0;
-      font-size: 0;
-    }
-
-    .feature-status-box.success .feature-status-icon {
-      background: #34d399;
-      box-shadow: 0 0 8px #34d399;
-    }
-
-    .feature-status-box.warning .feature-status-icon {
-      background: #fbbf24;
-      box-shadow: 0 0 8px #fbbf24;
-    }
-
-    .feature-status-box.error .feature-status-icon {
-      background: #f87171;
-      box-shadow: 0 0 8px #f87171;
-    }
-
-    .feature-status-title {
-      font-size: 12.5px;
+      font-size: 13.5px;
       font-weight: 600;
       color: var(--text-primary);
     }
 
-    .feature-status-desc {
-      font-size: 11.5px;
-      color: var(--text-secondary);
-      margin-top: 2px;
-      line-height: 1.4;
+    /* Full 10-Feature Breakdown Section */
+    .breakdown-section {
+      margin-top: 18px;
     }
 
-    .btn-warning-action {
-      background: linear-gradient(180deg, rgba(245, 158, 11, 0.25) 0%, rgba(217, 119, 6, 0.18) 100%);
-      color: #fde68a;
-      border: 1px solid rgba(251, 191, 36, 0.42);
-      font-family: var(--font-sans);
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      padding: 0 2px;
+    }
+
+    .section-title {
+      font-size: 12px;
       font-weight: 600;
-      height: 31px;
-      padding: 0 12px;
-      border-radius: 7px;
-      cursor: pointer;
-      font-size: 11.5px;
-      flex-shrink: 0;
-      white-space: nowrap;
-      transition: all 160ms var(--ease-spring);
+      color: var(--text-secondary);
+      letter-spacing: -0.01em;
     }
 
-    .btn-warning-action:hover:not(:disabled) {
-      background: rgba(245, 158, 11, 0.34);
+    .section-progress-pill {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #a5b4fc;
+      background: rgba(99, 102, 241, 0.14);
+      border: 1px solid rgba(129, 140, 248, 0.26);
+      border-radius: 999px;
+      padding: 2px 8px;
+    }
+
+    .feature-table {
+      background: linear-gradient(180deg, rgba(19, 22, 33, 0.92) 0%, rgba(12, 14, 22, 0.95) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.085);
+      border-radius: 13px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      overflow: hidden;
+    }
+
+    .feature-row {
+      display: grid;
+      grid-template-columns: 32px minmax(0, 1fr) auto auto;
+      align-items: center;
+      gap: 11px;
+      padding: 10px 14px;
+      transition: background 150ms var(--ease-spring);
+    }
+
+    .feature-row + .feature-row {
+      border-top: 1px solid rgba(255, 255, 255, 0.055);
+    }
+
+    .feature-row:hover {
+      background: rgba(255, 255, 255, 0.024);
+    }
+
+    /* Jewel Icon Box */
+    .f-icon-box {
+      width: 32px;
+      height: 32px;
+      border-radius: 8.5px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(99, 102, 241, 0.14);
+      border: 1px solid rgba(129, 140, 248, 0.26);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+      color: #a5b4fc;
+      flex-shrink: 0;
+    }
+
+    .f-icon-box svg {
+      width: 15.5px;
+      height: 15.5px;
+    }
+
+    .f-icon-box[data-accent="cyan"] { background: rgba(56, 189, 248, 0.13); border-color: rgba(56, 189, 248, 0.26); color: #7dd3fc; }
+    .f-icon-box[data-accent="amber"] { background: rgba(251, 191, 36, 0.12); border-color: rgba(251, 191, 36, 0.26); color: #fcd34d; }
+    .f-icon-box[data-accent="violet"] { background: rgba(167, 139, 250, 0.14); border-color: rgba(167, 139, 250, 0.28); color: #c4b5fd; }
+    .f-icon-box[data-accent="rose"] { background: rgba(251, 113, 133, 0.13); border-color: rgba(251, 113, 133, 0.26); color: #fda4af; }
+    .f-icon-box[data-accent="teal"] { background: rgba(45, 212, 191, 0.12); border-color: rgba(45, 212, 191, 0.26); color: #5eead4; }
+    .f-icon-box[data-accent="indigo"] { background: rgba(99, 102, 241, 0.15); border-color: rgba(129, 140, 248, 0.3); color: #a5b4fc; }
+    .f-icon-box[data-accent="emerald"] { background: rgba(52, 211, 153, 0.13); border-color: rgba(52, 211, 153, 0.26); color: #6ee7b7; }
+    .f-icon-box[data-accent="gold"] { background: rgba(245, 158, 11, 0.14); border-color: rgba(251, 191, 36, 0.28); color: #fde68a; }
+    .f-icon-box[data-accent="blue"] { background: rgba(59, 130, 246, 0.14); border-color: rgba(96, 165, 250, 0.28); color: #93c5fd; }
+    .f-icon-box[data-accent="purple"] { background: rgba(192, 132, 252, 0.14); border-color: rgba(192, 132, 252, 0.28); color: #d8b4fe; }
+
+    .f-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .f-name-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .f-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #f1f5f9;
+      letter-spacing: -0.01em;
+    }
+
+    .f-state-dot {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.18);
+      flex-shrink: 0;
+    }
+
+    .feature-row.state-done .f-state-dot {
+      background: #34d399;
+      box-shadow: 0 0 7px rgba(52, 211, 153, 0.7);
+    }
+
+    .feature-row.state-warn .f-state-dot {
+      background: #fbbf24;
+      box-shadow: 0 0 7px rgba(251, 191, 36, 0.7);
+    }
+
+    .feature-row.state-error .f-state-dot {
+      background: #f87171;
+      box-shadow: 0 0 7px rgba(248, 113, 113, 0.7);
+    }
+
+    .feature-row.state-running .f-state-dot {
+      background: #818cf8;
+      box-shadow: 0 0 8px #818cf8;
+    }
+
+    .f-detail {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .feature-row.state-warn .f-detail { color: #fcd34d; }
+    .feature-row.state-error .f-detail { color: #fca5a5; }
+
+    /* Points Column */
+    .f-points {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      text-align: right;
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .f-points.earned {
+      color: #6ee7b7;
+      background: rgba(16, 185, 129, 0.11);
+      border-color: rgba(52, 211, 153, 0.26);
+    }
+
+    .f-points.partial {
+      color: #fcd34d;
+      background: rgba(245, 158, 11, 0.11);
+      border-color: rgba(251, 191, 36, 0.28);
+    }
+
+    .f-points.utility {
+      color: #a5b4fc;
+      background: rgba(99, 102, 241, 0.12);
+      border-color: rgba(129, 140, 248, 0.26);
+    }
+
+    /* 1-Click Row Action Button */
+    .f-run-btn {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 6px;
+      font-family: var(--font-sans);
+      font-size: 11px;
+      font-weight: 500;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      color: var(--text-secondary);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 150ms var(--ease-spring);
+    }
+
+    .f-run-btn:hover:not(:disabled) {
+      background: rgba(99, 102, 241, 0.22);
+      border-color: rgba(129, 140, 248, 0.45);
       color: #ffffff;
     }
 
-    .btn-warning-action:disabled {
-      opacity: 0.45;
+    .feature-row.state-warn .f-run-btn,
+    .feature-row.state-error .f-run-btn {
+      background: rgba(245, 158, 11, 0.18);
+      border-color: rgba(251, 191, 36, 0.42);
+      color: #fde68a;
+    }
+
+    .f-run-btn:disabled {
+      opacity: 0.4;
       cursor: not-allowed;
     }
 
+    /* Extra Misc Bonus Row (if Microsoft account has additional streak/edge bonus today) */
+    .extra-bonus-row {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 14px;
+      border-top: 1px solid rgba(255, 255, 255, 0.055);
+      background: rgba(99, 102, 241, 0.05);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .extra-bonus-val {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      color: #a5b4fc;
+    }
+
+    /* Grand Total Footer Row Inside Table */
+    .grand-total-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 16px;
+      border-top: 1px solid rgba(52, 211, 153, 0.28);
+      background:
+        radial-gradient(240px circle at 100% 50%, rgba(16, 185, 129, 0.15), transparent 75%),
+        rgba(14, 24, 24, 0.92);
+    }
+
+    .gt-left {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .gt-title {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: #ffffff;
+    }
+
+    .gt-sub {
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .gt-value {
+      font-family: var(--font-mono);
+      font-size: 19px;
+      font-weight: 700;
+      color: #6ee7b7;
+      letter-spacing: -0.02em;
+    }
+
+    /* Bottom Action Bar */
     .actions {
       display: flex;
       gap: 10px;
-      margin-top: 20px;
+      margin-top: 18px;
     }
 
     .btn {
@@ -349,7 +636,7 @@
     }
 
     .footer {
-      margin-top: 18px;
+      margin-top: 16px;
       padding-top: 12px;
       border-top: 1px solid rgba(255, 255, 255, 0.06);
       display: flex;
@@ -364,9 +651,30 @@
       color: #a5b4fc;
     }
 
-    @media (max-width: 440px) {
-      .stats {
+    @media (max-width: 580px) {
+      .totals-hero {
         grid-template-columns: 1fr;
+      }
+
+      .stats {
+        grid-template-columns: repeat(2, 1fr);
+      }
+
+      .stat:nth-child(3) {
+        border-left: none;
+      }
+
+      .stat:nth-child(n+3) {
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+      }
+
+      .feature-row {
+        grid-template-columns: 30px minmax(0, 1fr) auto;
+      }
+
+      .f-run-btn {
+        grid-column: 2 / 4;
+        justify-self: end;
       }
 
       .actions {
@@ -388,18 +696,51 @@
         </div>
         <div class="header-info">
           <div class="title-row">
-            <h1>Hoàn thành phiên chạy</h1>
-            <span class="done-pill">COMPLETED</span>
+            <div class="title-left">
+              <h1>Tổng kết phiên Microsoft Rewards</h1>
+              <span class="level-pill" id="levelPill">Level 2</span>
+            </div>
+            <div class="header-actions">
+              <button class="btn-sync" id="refreshSummaryBtn" title="Đồng bộ lại điểm từ Microsoft Rewards">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+                  <path d="M13.5 8a5.5 5.5 0 1 1-1.45-3.72M13.5 2.5v2.6h-2.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span id="refreshSummaryLabel">Đồng bộ điểm</span>
+              </button>
+              <span class="done-pill">COMPLETED</span>
+            </div>
           </div>
           <div class="time-range">
-            <span id="startedAt">--:--:--</span> → <span id="completedAt">--:--:--</span>
+            Phiên chạy: <span id="startedAt">--:--:--</span> → <span id="completedAt">--:--:--</span>
           </div>
         </div>
       </header>
 
+      <!-- Hero Grand Total & Account Balance -->
+      <section class="totals-hero">
+        <div class="total-card today-card">
+          <div class="total-eyebrow">
+            <span>TỔNG ĐIỂM HÔM NAY</span>
+            <span id="doneRatioBadge">0/10 mục</span>
+          </div>
+          <div class="total-big-val" id="heroTodayTotal">+0 điểm</div>
+          <div class="total-sub" id="heroTodaySub">Đang đồng bộ chi tiết điểm từng tính năng...</div>
+        </div>
+
+        <div class="total-card balance-card">
+          <div class="total-eyebrow">
+            <span>SỐ DƯ TÀI KHOẢN HIỆN TẠI</span>
+            <span>REWARDS</span>
+          </div>
+          <div class="total-big-val" id="heroAccountBalance">-- pts</div>
+          <div class="total-sub" id="heroLifetimeSub">Tổng tích lũy: --</div>
+        </div>
+      </section>
+
+      <!-- Session Execution Strip -->
       <section class="stats">
         <div class="stat">
-          <div class="stat-label">Lượt tìm kiếm</div>
+          <div class="stat-label">Lượt Search phiên này</div>
           <div class="stat-value" id="totalSearches">0</div>
         </div>
         <div class="stat">
@@ -411,29 +752,46 @@
           <div class="stat-value" id="duration">0s</div>
         </div>
         <div class="stat">
-          <div class="stat-label">Nhịp độ trung bình</div>
+          <div class="stat-label">Nhịp độ TB</div>
           <div class="stat-value" id="avgSpeed">--</div>
         </div>
       </section>
 
-      <section id="vsStatusBox" class="feature-status-box" style="display: none;">
-        <div class="feature-status-main">
-          <span class="feature-status-icon" id="vsIcon"></span>
-          <div class="feature-status-info">
-            <div class="feature-status-title" id="vsTitle">Visual Search</div>
-            <div class="feature-status-desc" id="vsDesc">Đang kiểm tra tiến độ streak...</div>
+      <!-- Full 10-Feature Breakdown -->
+      <section class="breakdown-section">
+        <div class="section-head">
+          <h2 class="section-title">Chi tiết 10 tính năng & Số điểm đạt được</h2>
+          <span class="section-progress-pill" id="featuresProgressPill">Đang tải...</span>
+        </div>
+
+        <div class="feature-table">
+          <div id="featuresList">
+            <!-- Populated dynamically by done.js -->
+          </div>
+
+          <div class="extra-bonus-row" id="extraBonusRow">
+            <span>Điểm thưởng thêm khác trên hệ thống (Streak mốc / Edge / Khác)</span>
+            <span class="extra-bonus-val" id="extraBonusVal">+0 đ</span>
+          </div>
+
+          <div class="grand-total-row">
+            <div class="gt-left">
+              <span class="gt-title">TỔNG CỘNG ĐIỂM TRONG NGÀY</span>
+              <span class="gt-sub" id="grandTotalFormula">Tổng hợp từ tất cả các tính năng đã hoàn thành hôm nay</span>
+            </div>
+            <span class="gt-value" id="tableGrandTotal">+0 điểm</span>
           </div>
         </div>
-        <button id="vsRetryBtn" class="btn-warning-action" style="display: none;">Chạy lại</button>
       </section>
 
       <div class="actions">
-        <a href="https://rewards.bing.com/" target="_blank" rel="noreferrer" class="btn btn-primary">Mở Microsoft Rewards</a>
+        <a href="https://rewards.bing.com/earn" target="_blank" rel="noreferrer" class="btn btn-primary">Mở Microsoft Rewards (Earn)</a>
+        <a href="https://rewards.bing.com/redeem" target="_blank" rel="noreferrer" class="btn btn-secondary">Đổi quà (Redeem)</a>
         <button class="btn btn-secondary" id="closeBtn">Đóng tab</button>
       </div>
 
       <footer class="footer">
-        <span>Bing Auto Search</span>
+        <span>Bing Auto Search · Full Telemetry Summary</span>
         <span id="footerVersion">v2.4.0</span>
       </footer>
     </main>
