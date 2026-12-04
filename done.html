@@ -4,19 +4,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bing Auto Search — Hoàn tất</title>
+  <title>Bing Auto Search — Hoàn tất phiên</title>
   <link rel="icon" type="image/png" href="icons/icon48.png" />
   <style>
     :root {
-      --bg: #0f172a;
-      --card: #1e293b;
-      --item: #0f172a;
-      --border: #334155;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --accent: #3b82f6;
-      --accent-hover: #2563eb;
-      --success: #10b981;
+      --bg-canvas: #08090a;
+      --bg-panel: #101216;
+      --bg-surface: #14171c;
+      --bg-surface-hover: #1b1f26;
+      --border-subtle: rgba(255, 255, 255, 0.06);
+      --border-default: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --edge-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+
+      --text-primary: #f7f8f8;
+      --text-secondary: #8a8f98;
+      --text-muted: #5c616b;
+
+      --accent: #5e6ad2;
+      --accent-hover: #6c78e0;
+      --emerald: #4cc38a;
+      --amber: #f2a93b;
+      --crimson: #e5484d;
     }
 
     * {
@@ -26,110 +35,265 @@
     }
 
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background-color: var(--bg);
-      color: var(--text);
-      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+      -webkit-font-smoothing: antialiased;
+      background-color: var(--bg-canvas);
+      background-image: radial-gradient(560px circle at 50% 0%, rgba(94, 106, 210, 0.1), transparent 70%);
+      color: var(--text-primary);
+      min-height: 100dvh;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 16px;
+      padding: 24px 16px;
+    }
+
+    /* Double-bezel Linear Shell */
+    .shell {
+      width: 100%;
+      max-width: 480px;
+      padding: 4px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid var(--border-subtle);
     }
 
     .card {
       width: 100%;
-      max-width: 520px;
-      background-color: var(--card);
-      border: 1px solid var(--border);
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-default);
       border-radius: 12px;
-      padding: 24px;
+      box-shadow: var(--edge-highlight), 0 20px 48px rgba(0, 0, 0, 0.6);
+      padding: 22px;
     }
 
     .header {
       display: flex;
       align-items: center;
-      gap: 14px;
+      gap: 13px;
       padding-bottom: 18px;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--border-subtle);
     }
 
-    .check-badge {
-      width: 44px;
-      height: 44px;
-      border-radius: 10px;
-      background-color: rgba(16, 185, 129, 0.15);
-      border: 1px solid rgba(16, 185, 129, 0.35);
-      color: var(--success);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 1.35rem;
-      font-weight: 700;
+    .brand-logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 9px;
+      object-fit: cover;
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
       flex-shrink: 0;
     }
 
+    .header-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
     .header-info h1 {
-      font-size: 1.2rem;
-      font-weight: 700;
-      color: var(--text);
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+    }
+
+    .done-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--emerald);
+      background: rgba(76, 195, 138, 0.12);
+      border: 1px solid rgba(76, 195, 138, 0.28);
+    }
+
+    .done-pill::before {
+      content: "";
+      width: 5.5px;
+      height: 5.5px;
+      border-radius: 50%;
+      background: var(--emerald);
     }
 
     .time-range {
       margin-top: 4px;
-      font-size: 0.85rem;
-      color: var(--muted);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-secondary);
     }
 
+    /* Hairline 2x2 Metrics Grid */
     .stats {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
-      gap: 12px;
       margin-top: 18px;
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      border-radius: 9px;
+      overflow: hidden;
+      box-shadow: var(--edge-highlight);
     }
 
     .stat {
-      background-color: var(--item);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 14px 16px;
+      padding: 13px 15px;
+    }
+
+    .stat:nth-child(2n) {
+      border-left: 1px solid var(--border-subtle);
+    }
+
+    .stat:nth-child(n+3) {
+      border-top: 1px solid var(--border-subtle);
     }
 
     .stat-label {
-      font-size: 0.8rem;
-      color: var(--muted);
-      margin-bottom: 6px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin-bottom: 5px;
     }
 
     .stat-value {
-      font-size: 1.25rem;
-      font-weight: 700;
-      color: var(--text);
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+    }
+
+    /* Visual Search Status Banner */
+    .feature-status-box {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 9px;
+      border: 1px solid var(--border-default);
+      background-color: var(--bg-surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .feature-status-box.success {
+      background-color: rgba(76, 195, 138, 0.07);
+      border-color: rgba(76, 195, 138, 0.28);
+    }
+
+    .feature-status-box.warning {
+      background-color: rgba(242, 169, 59, 0.08);
+      border-color: rgba(242, 169, 59, 0.32);
+    }
+
+    .feature-status-box.error {
+      background-color: rgba(229, 72, 77, 0.09);
+      border-color: rgba(229, 72, 77, 0.34);
+    }
+
+    .feature-status-main {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .feature-status-icon {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-top: 5px;
+      background: var(--text-muted);
+      flex-shrink: 0;
+      font-size: 0;
+    }
+
+    .feature-status-box.success .feature-status-icon {
+      background: var(--emerald);
+      box-shadow: 0 0 8px rgba(76, 195, 138, 0.6);
+    }
+
+    .feature-status-box.warning .feature-status-icon {
+      background: var(--amber);
+    }
+
+    .feature-status-box.error .feature-status-icon {
+      background: var(--crimson);
+    }
+
+    .feature-status-title {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .feature-status-desc {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+      line-height: 1.4;
+    }
+
+    .btn-warning-action {
+      background: rgba(242, 169, 59, 0.16);
+      color: #ffd089;
+      border: 1px solid rgba(242, 169, 59, 0.38);
+      font-family: inherit;
+      font-weight: 500;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 11.5px;
+      flex-shrink: 0;
+      white-space: nowrap;
+      transition: all 140ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .btn-warning-action:hover:not(:disabled) {
+      background: rgba(242, 169, 59, 0.24);
+      color: #fff;
+    }
+
+    .btn-warning-action:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
     }
 
     .actions {
       display: flex;
-      gap: 10px;
-      margin-top: 20px;
+      gap: 8px;
+      margin-top: 18px;
     }
 
     .btn {
       flex: 1;
-      height: 40px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
+      height: 36px;
+      border-radius: 7px;
+      border: 1px solid var(--border-default);
       display: inline-flex;
       align-items: center;
       justify-content: center;
       text-decoration: none;
-      font: inherit;
-      font-size: 0.9rem;
-      font-weight: 600;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
       cursor: pointer;
+      transition: all 140ms cubic-bezier(0.16, 1, 0.3, 1);
     }
 
     .btn-primary {
       background-color: var(--accent);
-      border-color: var(--accent);
+      border-color: rgba(255, 255, 255, 0.14);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 3px rgba(0, 0, 0, 0.45);
       color: #ffffff;
     }
 
@@ -138,100 +302,40 @@
     }
 
     .btn-secondary {
-      background-color: var(--item);
-      color: var(--text);
+      background-color: var(--bg-surface);
+      box-shadow: var(--edge-highlight);
+      color: var(--text-secondary);
     }
 
     .btn-secondary:hover {
-      background-color: #263349;
-    }
-
-    .feature-status-box {
-      margin-top: 14px;
-      padding: 12px 14px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background-color: var(--item);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .feature-status-box.success {
-      background-color: rgba(16, 185, 129, 0.12);
-      border-color: rgba(16, 185, 129, 0.35);
-    }
-
-    .feature-status-box.warning {
-      background-color: rgba(245, 158, 11, 0.12);
-      border-color: rgba(245, 158, 11, 0.4);
-    }
-
-    .feature-status-box.error {
-      background-color: rgba(239, 68, 68, 0.12);
-      border-color: rgba(239, 68, 68, 0.4);
-    }
-
-    .feature-status-main {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .feature-status-icon {
-      font-size: 1.35rem;
-      flex-shrink: 0;
-    }
-
-    .feature-status-title {
-      font-size: 0.9rem;
-      font-weight: 700;
-      color: var(--text);
-    }
-
-    .feature-status-desc {
-      font-size: 0.8rem;
-      color: var(--muted);
-      margin-top: 2px;
-      line-height: 1.35;
-    }
-
-    .btn-warning-action {
-      background-color: #f59e0b;
-      color: #0f172a;
-      font-weight: 700;
-      padding: 7px 14px;
-      border-radius: 6px;
-      border: none;
-      cursor: pointer;
-      font-size: 0.85rem;
-      flex-shrink: 0;
-      white-space: nowrap;
-      transition: opacity 0.2s;
-    }
-
-    .btn-warning-action:hover {
-      opacity: 0.9;
-    }
-
-    .btn-warning-action:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
+      background-color: var(--bg-surface-hover);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
     }
 
     .footer {
       margin-top: 16px;
       padding-top: 12px;
-      border-top: 1px solid var(--border);
-      text-align: center;
-      font-size: 0.78rem;
-      color: var(--muted);
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-muted);
     }
 
-    @media (max-width: 460px) {
+    @media (max-width: 440px) {
       .stats {
         grid-template-columns: 1fr;
+      }
+
+      .stat:nth-child(2n) {
+        border-left: none;
+      }
+
+      .stat + .stat {
+        border-top: 1px solid var(--border-subtle);
       }
 
       .actions {
@@ -242,56 +346,62 @@
 </head>
 
 <body>
-  <main class="card">
-    <header class="header">
-      <img src="icons/icon128.png" alt="Logo" style="width:44px;height:44px;border-radius:10px;object-fit:cover;border:1px solid var(--border);flex-shrink:0;" />
-      <div class="header-info">
-        <h1>Hoàn thành phiên tìm kiếm</h1>
-        <div class="time-range">
-          Bắt đầu: <span id="startedAt">--:--:--</span> • Kết thúc: <span id="completedAt">--:--:--</span>
+  <div class="shell">
+    <main class="card">
+      <header class="header">
+        <img src="icons/icon128.png" alt="Bing Auto Search" class="brand-logo" />
+        <div class="header-info">
+          <div class="title-row">
+            <h1>Hoàn thành phiên chạy</h1>
+            <span class="done-pill">Completed</span>
+          </div>
+          <div class="time-range">
+            <span id="startedAt">--:--:--</span> → <span id="completedAt">--:--:--</span>
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
 
-    <section class="stats">
-      <div class="stat">
-        <div class="stat-label">Lượt tìm kiếm</div>
-        <div class="stat-value" id="totalSearches">0</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Chế độ</div>
-        <div class="stat-value" id="mode">PC</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Thời gian chạy</div>
-        <div class="stat-value" id="duration">0s</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Tốc độ trung bình</div>
-        <div class="stat-value" id="avgSpeed">--</div>
-      </div>
-    </section>
-
-    <section id="vsStatusBox" class="feature-status-box" style="display: none;">
-      <div class="feature-status-main">
-        <span class="feature-status-icon" id="vsIcon">📷</span>
-        <div class="feature-status-info">
-          <div class="feature-status-title" id="vsTitle">Visual Search (Tìm kiếm bằng ảnh)</div>
-          <div class="feature-status-desc" id="vsDesc">Đang kiểm tra tiến độ streak...</div>
+      <section class="stats">
+        <div class="stat">
+          <div class="stat-label">Lượt tìm kiếm</div>
+          <div class="stat-value" id="totalSearches">0</div>
         </div>
+        <div class="stat">
+          <div class="stat-label">Chế độ</div>
+          <div class="stat-value" id="mode">PC</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Thời gian chạy</div>
+          <div class="stat-value" id="duration">0s</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Nhịp độ trung bình</div>
+          <div class="stat-value" id="avgSpeed">--</div>
+        </div>
+      </section>
+
+      <section id="vsStatusBox" class="feature-status-box" style="display: none;">
+        <div class="feature-status-main">
+          <span class="feature-status-icon" id="vsIcon"></span>
+          <div class="feature-status-info">
+            <div class="feature-status-title" id="vsTitle">Visual Search</div>
+            <div class="feature-status-desc" id="vsDesc">Đang kiểm tra tiến độ streak...</div>
+          </div>
+        </div>
+        <button id="vsRetryBtn" class="btn-warning-action" style="display: none;">Chạy lại</button>
+      </section>
+
+      <div class="actions">
+        <a href="https://rewards.bing.com/" target="_blank" rel="noreferrer" class="btn btn-primary">Mở Microsoft Rewards</a>
+        <button class="btn btn-secondary" id="closeBtn">Đóng tab</button>
       </div>
-      <button id="vsRetryBtn" class="btn-warning-action" style="display: none;">🔄 Chạy lại ngay</button>
-    </section>
 
-    <div class="actions">
-      <a href="https://rewards.bing.com/" target="_blank" rel="noreferrer" class="btn btn-primary">Mở Microsoft Rewards</a>
-      <button class="btn btn-secondary" id="closeBtn">Đóng tab</button>
-    </div>
-
-    <footer class="footer">
-      Bing Auto Search • <span id="footerVersion">v2.1.0</span>
-    </footer>
-  </main>
+      <footer class="footer">
+        <span>Bing Auto Search</span>
+        <span id="footerVersion">v2.4.0</span>
+      </footer>
+    </main>
+  </div>
 
   <script src="done.js"></script>
 </body>

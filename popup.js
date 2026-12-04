@@ -40,7 +40,37 @@ document.addEventListener("DOMContentLoaded", () => {
   const modeBtns = document.querySelectorAll("[data-mode]");
   const modeBadge = document.getElementById("modeBadge");
   const modeBadgeText = document.getElementById("modeBadgeText");
+  const modeQuickHint = document.getElementById("modeQuickHint");
   let currentMode = "desktop";
+
+  const tabBtnActions = document.getElementById("tabBtnActions");
+  const tabBtnSettings = document.getElementById("tabBtnSettings");
+  const panelActions = document.getElementById("panelActions");
+  const panelSettings = document.getElementById("panelSettings");
+
+  function switchViewTab(tabName) {
+    const isSettings = tabName === "settings";
+    if (tabBtnActions) {
+      tabBtnActions.classList.toggle("active", !isSettings);
+      tabBtnActions.setAttribute("aria-selected", String(!isSettings));
+    }
+    if (tabBtnSettings) {
+      tabBtnSettings.classList.toggle("active", isSettings);
+      tabBtnSettings.setAttribute("aria-selected", String(isSettings));
+    }
+    if (panelActions) {
+      panelActions.classList.toggle("hidden", isSettings);
+    }
+    if (panelSettings) {
+      panelSettings.classList.toggle("hidden", !isSettings);
+    }
+  }
+  if (tabBtnActions) {
+    tabBtnActions.addEventListener("click", () => switchViewTab("actions"));
+  }
+  if (tabBtnSettings) {
+    tabBtnSettings.addEventListener("click", () => switchViewTab("settings"));
+  }
 
   const langBtns = document.querySelectorAll("[data-lang]");
   const ratioItem = document.getElementById("ratioItem");
@@ -112,9 +142,14 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function syncRewardsOverview(force = false) {
+    const syncLabelEl = syncOverviewBtn ? syncOverviewBtn.querySelector("span") : null;
     if (syncOverviewBtn) {
       syncOverviewBtn.disabled = true;
-      syncOverviewBtn.textContent = "⏳ Đang quét...";
+      if (syncLabelEl) {
+        syncLabelEl.textContent = "Đang quét...";
+      } else {
+        syncOverviewBtn.textContent = "Đang quét...";
+      }
     }
     chrome.runtime.sendMessage({
       type: "SYNC_REWARDS_OVERVIEW",
@@ -122,12 +157,21 @@ document.addEventListener("DOMContentLoaded", () => {
     }, res => {
       if (syncOverviewBtn) {
         syncOverviewBtn.disabled = false;
-        syncOverviewBtn.textContent = "↻ Kiểm tra";
+        if (syncLabelEl) {
+          syncLabelEl.textContent = "Đồng bộ";
+        } else {
+          syncOverviewBtn.textContent = "Đồng bộ";
+        }
       }
       if (res) {
         renderState(res);
       }
     });
+  }
+
+  function cleanLinearStatusText(raw) {
+    const s = String(raw || "").replace(/^[\s✅⏳❌⚠️🎁⚡ℹ️⏹🛡️📅📰🎯🧭📷💰💻📱💎]+/u, "").trim();
+    return s || "Sẵn sàng";
   }
 
   function renderTaskButtons(taskStatuses, isBusy) {
@@ -144,7 +188,7 @@ document.addEventListener("DOMContentLoaded", () => {
       btn.disabled = Boolean(isBusy);
       const statusEl = document.getElementById("st-" + key);
       if (statusEl) {
-        statusEl.textContent = info.text || "Sẵn sàng";
+        statusEl.textContent = cleanLinearStatusText(info.text);
       }
     });
   }
@@ -156,12 +200,20 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     if (mode === "both") {
       mobileCountItem.classList.remove("hidden");
-      searchCountLabel.textContent = "💻 Số lần Desktop";
+      searchCountLabel.textContent = "Số lần Desktop";
       searchCountDesc.textContent = "Số lượt search desktop";
     } else {
       mobileCountItem.classList.add("hidden");
       searchCountLabel.textContent = "Số lần tìm kiếm";
       searchCountDesc.textContent = "Tổng số lượt search trên Bing";
+    }
+    if (modeQuickHint) {
+      const quickLabels = {
+        desktop: "Chế độ: Desktop",
+        mobile: "Chế độ: Mobile",
+        both: "Chế độ: PC + Mobile"
+      };
+      modeQuickHint.textContent = quickLabels[mode] || "Chế độ: Desktop";
     }
     modeBadge.className = "mode-badge";
     if (mode === "desktop") {
@@ -169,11 +221,11 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (mode === "mobile") {
       modeBadge.classList.remove("hidden");
       modeBadge.classList.add("mode-mobile");
-      modeBadgeText.textContent = "📱 Mobile — iPhone Safari (gõ vào ô search)";
+      modeBadgeText.textContent = "Mobile · Giả lập iPhone Safari";
     } else if (mode === "both") {
       modeBadge.classList.remove("hidden");
       modeBadge.classList.add("mode-both");
-      modeBadgeText.textContent = "🔄 Desktop → Mobile — Tự động chuyển sau desktop";
+      modeBadgeText.textContent = "Desktop → Mobile · Chuyển pha tự động";
     }
   }
 
@@ -227,15 +279,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const currentPhase = state.currentPhase || "desktop";
 
     if (effectiveMode === "both" && state.isRunning) {
-      const phaseLabel = currentPhase === "desktop" ? "💻 Desktop" : "📱 Mobile";
-      progressCount.textContent = phaseLabel + ": " + currentSearch + " / " + totalSearches;
+      const phaseLabel = currentPhase === "desktop" ? "Desktop" : "Mobile";
+      progressCount.textContent = phaseLabel + " " + currentSearch + " / " + totalSearches;
       modeBadge.className = "mode-badge";
       modeBadge.classList.remove("hidden");
       if (currentPhase === "desktop") {
-        modeBadgeText.textContent = "💻 Đang search Desktop... → Mobile tiếp theo";
+        modeBadgeText.textContent = "Đang chạy Desktop · Mobile kế tiếp";
       } else {
         modeBadge.classList.add("mode-mobile");
-        modeBadgeText.textContent = "📱 Đang search Mobile... (phase 2/2)";
+        modeBadgeText.textContent = "Đang chạy Mobile (Pha 2/2)";
       }
     } else {
       progressCount.textContent = currentSearch + " / " + totalSearches;
@@ -257,7 +309,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       progressETA.textContent = "~" + formatEta(etaSec) + " còn lại";
     } else if (!state.isRunning && currentSearch >= totalSearches && totalSearches > 0 && currentSearch > 0) {
-      progressETA.textContent = "Hoàn thành! ✅";
+      progressETA.textContent = "Hoàn tất";
     } else {
       progressETA.textContent = "--";
     }
@@ -269,7 +321,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (liveTaskBanner) {
       if (isBusy && state.statusText) {
-        liveTaskBanner.textContent = state.statusText;
+        liveTaskBanner.textContent = cleanLinearStatusText(state.statusText);
         liveTaskBanner.classList.remove("hidden");
       } else {
         liveTaskBanner.classList.add("hidden");
@@ -282,16 +334,16 @@ document.addEventListener("DOMContentLoaded", () => {
       statusBadge.classList.add("running");
 
       const phaseNames = {
-        checkin: "📅 Check-In",
-        readtoearn: "📰 Đọc báo",
-        dailyset: "🎁 Daily Set",
-        quest: "🎯 Quest",
-        explore: "🧭 Explore",
-        streakperk: "🛡️ Bảo vệ",
-        visualsearch: "📷 Visual",
-        claim: "💰 Claim",
-        mobile: "📱 Mobile",
-        desktop: "💻 Desktop"
+        checkin: "Check-In",
+        readtoearn: "Đọc báo",
+        dailyset: "Daily Set",
+        quest: "Quest",
+        explore: "Explore",
+        streakperk: "Bảo vệ",
+        visualsearch: "Visual",
+        claim: "Claim",
+        mobile: "Mobile",
+        desktop: "Desktop"
       };
       let statusLabel = phaseNames[currentPhase] || "Đang chạy";
       if (state.isDetectingRank) {

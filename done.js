@@ -89,19 +89,19 @@ document.addEventListener("DOMContentLoaded", () => {
     vsStatusBox.style.display = "flex";
     if (isCompleted) {
       vsStatusBox.className = "feature-status-box success";
-      vsIcon.textContent = "✅";
-      vsTitle.textContent = "Visual Search: Đã hoàn thành (Ngày " + (days || 1) + "/7 streak)";
-      vsDesc.textContent = "Đã tích luỹ điểm thưởng thành công" + (parseInt(pts, 10) > 0 ? " (+" + pts + " điểm)" : "");
+      vsIcon.textContent = "";
+      vsTitle.textContent = "Visual Search · Hoàn thành (Ngày " + (days || 1) + "/7)";
+      vsDesc.textContent = "Đã ghi nhận tiến độ streak hôm nay" + (parseInt(pts, 10) > 0 ? " (+" + pts + " điểm)" : "");
       if (vsRetryBtn) vsRetryBtn.style.display = "none";
     } else {
       vsStatusBox.className = "feature-status-box warning";
-      vsIcon.textContent = "⚠️";
-      vsTitle.textContent = "Visual Search: Chưa hoàn thành (+5 điểm)!";
-      vsDesc.textContent = errorMsg || "Bing chưa ghi nhận streak hôm nay. Hãy bấm nút bên để chạy lại hoặc tự mở Bing dán ảnh!";
+      vsIcon.textContent = "";
+      vsTitle.textContent = "Visual Search · Chưa ghi nhận (+5 điểm)";
+      vsDesc.textContent = errorMsg || "Bing chưa cập nhật streak hôm nay. Bấm Chạy lại để gửi lại yêu cầu kblob.";
       if (vsRetryBtn) {
         vsRetryBtn.style.display = "inline-flex";
         vsRetryBtn.disabled = false;
-        vsRetryBtn.textContent = "🔄 Chạy lại ngay";
+        vsRetryBtn.textContent = "Chạy lại";
       }
     }
   }
@@ -120,8 +120,8 @@ document.addEventListener("DOMContentLoaded", () => {
   if (vsRetryBtn) {
     vsRetryBtn.addEventListener("click", () => {
       vsRetryBtn.disabled = true;
-      vsRetryBtn.textContent = "⏳ Đang chạy lại...";
-      vsDesc.textContent = "Đang mở tab Bing và thực hiện Visual Search, vui lòng đợi...";
+      vsRetryBtn.textContent = "Đang chạy...";
+      vsDesc.textContent = "Đang thực hiện lại Visual Search, vui lòng đợi...";
       chrome.runtime.sendMessage({
         type: "DO_VISUAL_SEARCH",
         force: true,
@@ -133,11 +133,11 @@ document.addEventListener("DOMContentLoaded", () => {
           applyVsState(true, res?.afterStatus?.completedDays, res?.pointsDiff);
         } else {
           vsStatusBox.className = "feature-status-box error";
-          vsIcon.textContent = "❌";
-          vsTitle.textContent = "Visual Search: Vẫn chưa nhận được điểm!";
-          vsDesc.innerHTML = "Hệ thống đã chạy lại nhưng Bing chưa ghi nhận. Bạn hãy <a href='https://www.bing.com/?features=vsstreak,vstooltip&form=ML2XES' target='_blank' style='color:#38bdf8;text-decoration:underline;'>nhấp vào đây để mở Bing</a> và bấm vào biểu tượng máy ảnh dán link ảnh thủ công.";
+          vsIcon.textContent = "";
+          vsTitle.textContent = "Visual Search · Vẫn chưa nhận điểm";
+          vsDesc.innerHTML = "Bing chưa ghi nhận tự động. Hãy <a href='https://www.bing.com/?features=vsstreak,vstooltip&form=ML2XES' target='_blank' style='color:#828fff;text-decoration:underline;'>mở Bing</a> để kiểm tra thủ công.";
           vsRetryBtn.disabled = false;
-          vsRetryBtn.textContent = "🔄 Thử lại lần nữa";
+          vsRetryBtn.textContent = "Thử lại";
         }
       });
     });
