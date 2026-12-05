@@ -2889,12 +2889,6 @@ async function startSearch(runOptions = {}) {
   startKeepAlive();
   broadcastStatus();
 
-  await captureBalanceBeforeRun({
-    overwriteSession: true,
-    sessionLabel: isSearchOnly ? "Phiên Search lẻ" : "Phiên cày tự động",
-    startedAt: searchState.startTime
-  }).catch(() => {});
-
   if (!isSearchOnly && searchState.settings.autoStreakPerk !== false) {
     try {
       searchState.currentPhase = "streakperk";
@@ -5086,31 +5080,111 @@ function getDeviceTimezone() {
   };
   return optionsObj;
 }
-async function getIPCountry() {
-  const optionsObj = {
-    url: "https://ipapi.co/json/",
-    field: "country_code"
+let _cachedRealCountry = "";
+let _cachedRealCountryAt = 0;
+function resetCachedCountryForTest() {
+  _cachedRealCountry = "";
+  _cachedRealCountryAt = 0;
+}
+function inferCountryFromDeviceTimezone() {
+  const tz = String(Intl.DateTimeFormat().resolvedOptions().timeZone || "").trim();
+  const tzMap = {
+    "Asia/Ho_Chi_Minh": "vn",
+    "Asia/Saigon": "vn",
+    "Asia/Hanoi": "vn",
+    "Asia/Tokyo": "jp",
+    "Asia/Seoul": "kr",
+    "Asia/Singapore": "sg",
+    "Asia/Manila": "ph",
+    "Asia/Jakarta": "id",
+    "Asia/Kuala_Lumpur": "my",
+    "Asia/Taipei": "tw",
+    "Asia/Hong_Kong": "hk",
+    "Asia/Kolkata": "in",
+    "Asia/Calcutta": "in",
+    "Europe/London": "gb",
+    "Europe/Paris": "fr",
+    "Europe/Berlin": "de",
+    "Australia/Sydney": "au",
+    "Australia/Melbourne": "au",
+    "America/Toronto": "ca",
+    "America/Vancouver": "ca",
+    "America/Sao_Paulo": "br",
+    "America/Mexico_City": "mx"
   };
-  const optionsObj2 = {
-    url: "http://ip-api.com/json/?fields=countryCode",
-    field: "countryCode"
-  };
-  const optionsObj3 = {
-    url: "https://ipwho.is/",
-    field: "country_code"
-  };
-  const list = [optionsObj, optionsObj2, optionsObj3];
-  for (const item of list) {
+  if (tzMap[tz]) {
+    return tzMap[tz];
+  }
+  if (tz === "Asia/Bangkok") {
+    const langs = (navigator.languages || [navigator.language || ""]).join(",").toLowerCase();
+    return langs.includes("vi") ? "vn" : "th";
+  }
+  if (/^America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Anchorage|Detroit|Indiana|Kentucky)/i.test(tz)) {
+    return "us";
+  }
+  return "";
+}
+async function getIPCountry(forceRefresh = false) {
+  if (!forceRefresh && _cachedRealCountry && Date.now() - _cachedRealCountryAt < 300000) {
+    return _cachedRealCountry;
+  }
+  try {
+    const cfRes = await fetch("https://www.cloudflare.com/cdn-cgi/trace", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(4000)
+    });
+    if (cfRes && cfRes.ok) {
+      const cfText = await cfRes.text();
+      const locMatch = cfText.match(/(?:^|\n)loc=([A-Za-z]{2})(?:\r|\n|$)/);
+      if (locMatch && locMatch[1] && locMatch[1].toUpperCase() !== "XX") {
+        _cachedRealCountry = locMatch[1].toLowerCase();
+        _cachedRealCountryAt = Date.now();
+        return _cachedRealCountry;
+      }
+    }
+  } catch (err) {}
+
+  const jsonProviders = [
+    { url: "https://ipwho.is/", field: "country_code" },
+    { url: "https://ipapi.co/json/", field: "country_code" },
+    { url: "http://ip-api.com/json/?fields=countryCode", field: "countryCode" }
+  ];
+  for (const item of jsonProviders) {
     try {
       const response = await fetch(item.url, {
-        signal: AbortSignal.timeout(5000)
+        cache: "no-store",
+        signal: AbortSignal.timeout(4500)
       });
+      if (!response || !response.ok) continue;
       const jsonData = await response.json();
-      const tempVal = jsonData[item.field];
-      if (tempVal) {
-        return tempVal.toLowerCase();
+      const rawCode = String(jsonData?.[item.field] || "").trim().toLowerCase();
+      if (/^[a-z]{2}$/.test(rawCode) && rawCode !== "xx") {
+        _cachedRealCountry = rawCode;
+        _cachedRealCountryAt = Date.now();
+        return _cachedRealCountry;
       }
     } catch (err) {}
+  }
+
+  try {
+    const edgeCookie = await chrome.cookies.get({ url: "https://www.bing.com", name: "_EDGE_S" });
+    const mktMatch = String(edgeCookie?.value || "").match(/(?:^|&)mkt=[a-z]{2,3}-([a-z]{2})(?:&|$)/i);
+    if (mktMatch && mktMatch[1]) {
+      const cookieCc = mktMatch[1].toLowerCase();
+      const tzCc = inferCountryFromDeviceTimezone();
+      if (cookieCc !== "us" || tzCc === "us") {
+        _cachedRealCountry = cookieCc;
+        _cachedRealCountryAt = Date.now();
+        return _cachedRealCountry;
+      }
+    }
+  } catch (err) {}
+
+  const tzFallback = inferCountryFromDeviceTimezone();
+  if (tzFallback) {
+    _cachedRealCountry = tzFallback;
+    _cachedRealCountryAt = Date.now();
+    return _cachedRealCountry;
   }
   return "";
 }
@@ -5187,17 +5261,22 @@ async function fetchWithRetry(url, fetchOptions = {}, {
   }
   return null;
 }
-async function postRewardsActivity(accessToken, activityBody, countryCode, extraHeaders = {}) {
+async function postRewardsActivity(accessToken, activityBody, countryCode = "", extraHeaders = {}) {
   const { tzName } = getDeviceTimezone();
+  const cleanCountry = /^[a-z]{2}$/i.test(String(countryCode || "").trim())
+    ? String(countryCode).trim().toLowerCase()
+    : "";
   const mergedHeaders = {
     Authorization: "Bearer " + accessToken,
     Accept: "*/*",
     "Content-Type": "application/json",
-    "X-Rewards-Country": countryCode,
     "X-Rewards-Language": "en",
     "X-Rewards-IsMobile": "true",
     "X-Rewards-TimeZone": tzName
   };
+  if (cleanCountry) {
+    mergedHeaders["X-Rewards-Country"] = cleanCountry;
+  }
   for (const [hk, hv] of Object.entries(extraHeaders || {})) {
     if (hv === undefined || hv === null || hv === "") {
       delete mergedHeaders[hk];
@@ -5205,43 +5284,53 @@ async function postRewardsActivity(accessToken, activityBody, countryCode, extra
       mergedHeaders[hk] = hv;
     }
   }
+  const cleanBody = { ...(activityBody || {}) };
+  if (cleanCountry) {
+    cleanBody.country = cleanCountry;
+  } else if (!cleanBody.country) {
+    delete cleanBody.country;
+  }
   return fetchWithLagGuard("https://prod.rewardsplatform.microsoft.com/dapi/me/activities", {
     method: "POST",
     headers: mergedHeaders,
-    body: JSON.stringify(activityBody)
+    body: JSON.stringify(cleanBody)
   }, {
     label: "postRewardsActivity",
     timeoutMs: 20000
   });
 }
 
-function getAppPlatformHeaders(accessToken, channel = "SAAndroid", countryCode = "us") {
+function getAppPlatformHeaders(accessToken, channel = "SAAndroid", countryCode = "") {
   const { tzName } = getDeviceTimezone();
-  if (channel === "SAIOS") {
-    return {
-      Authorization: "Bearer " + accessToken,
-      Accept: "*/*",
-      "Cache-Control": "no-cache",
-      "X-Rewards-AppId": "SAIOS/33.4.440603001",
-      "X-Rewards-PartnerId": "startapp",
-      "X-Rewards-Flights": "rwgobig",
-      "X-Rewards-Country": countryCode,
-      "X-Rewards-Language": "en",
-      "X-Rewards-IsMobile": "true",
-      "X-Rewards-TimeZone": tzName
-    };
+  const cleanCountry = /^[a-z]{2}$/i.test(String(countryCode || "").trim())
+    ? String(countryCode).trim().toLowerCase()
+    : "";
+  const baseHeaders = channel === "SAIOS"
+    ? {
+        Authorization: "Bearer " + accessToken,
+        Accept: "*/*",
+        "Cache-Control": "no-cache",
+        "X-Rewards-AppId": "SAIOS/33.4.440603001",
+        "X-Rewards-PartnerId": "startapp",
+        "X-Rewards-Flights": "rwgobig",
+        "X-Rewards-Language": "en",
+        "X-Rewards-IsMobile": "true",
+        "X-Rewards-TimeZone": tzName
+      }
+    : {
+        Authorization: "Bearer " + accessToken,
+        Accept: "*/*",
+        "Cache-Control": "no-cache",
+        "X-Rewards-AppId": "SAAndroid/34.5.450113001",
+        "X-Rewards-PartnerId": "BingHomepage",
+        "X-Rewards-Language": "en",
+        "X-Rewards-IsMobile": "true",
+        "X-Rewards-TimeZone": tzName
+      };
+  if (cleanCountry) {
+    baseHeaders["X-Rewards-Country"] = cleanCountry;
   }
-  return {
-    Authorization: "Bearer " + accessToken,
-    Accept: "*/*",
-    "Cache-Control": "no-cache",
-    "X-Rewards-AppId": "SAAndroid/34.5.450113001",
-    "X-Rewards-PartnerId": "BingHomepage",
-    "X-Rewards-Country": countryCode,
-    "X-Rewards-Language": "en",
-    "X-Rewards-IsMobile": "true",
-    "X-Rewards-TimeZone": tzName
-  };
+  return baseHeaders;
 }
 
 function isAppPromoComplete(promo) {
@@ -5289,14 +5378,15 @@ function generateDapiActivityId() {
 }
 
 let _appChannelMutex = Promise.resolve();
-async function fetchAppDashboardChannel(accessToken, channel = "SAAndroid", countryCode = "us", options = {}) {
+async function fetchAppDashboardChannel(accessToken, channel = "SAAndroid", countryCode = "", options = {}) {
   const fastUi = Boolean(options.fastUi);
+  const resolvedCountry = countryCode || (await getIPCountry());
   const runRequest = async () => {
     await enableBingAppUA(channel === "SAIOS" ? SAIOS_CHECKIN_UA : SAANDROID_APP_UA);
     const url = "https://prod.rewardsplatform.microsoft.com/dapi/me?channel=" + encodeURIComponent(channel) + "&options=613";
     const init = {
       method: "GET",
-      headers: getAppPlatformHeaders(accessToken, channel, countryCode)
+      headers: getAppPlatformHeaders(accessToken, channel, resolvedCountry)
     };
     const res = fastUi
       ? await fetch(url, { ...init, signal: AbortSignal.timeout(6500) }).catch(() => null)
@@ -5323,25 +5413,26 @@ async function fetchAppDashboardChannel(accessToken, channel = "SAAndroid", coun
   return next;
 }
 
-async function fetchBothAppDashboards(accessToken, countryCode = "us", { fastUi = true, accountKey = "", expectedRuid = "" } = {}) {
+async function fetchBothAppDashboards(accessToken, countryCode = "", { fastUi = true, accountKey = "", expectedRuid = "" } = {}) {
   if (!accessToken) {
     return { saIos: null, saAndroid: null, ruidMismatch: false };
   }
+  const resolvedCountry = countryCode || (await getIPCountry());
   let tok = accessToken;
   const key = String(accountKey || searchState.activeAccountId || "").trim() || "default";
   try {
-    let saIos = await fetchAppDashboardChannel(tok, "SAIOS", countryCode, { fastUi });
+    let saIos = await fetchAppDashboardChannel(tok, "SAIOS", resolvedCountry, { fastUi });
     if (!saIos.ok && saIos.status === 401) {
       const rec = _oauthTokensByAccount[key];
       if (rec?.refreshToken) {
         const newTok = await refreshRewardsTokenSilently(rec.refreshToken, key);
         if (newTok) {
           tok = newTok;
-          saIos = await fetchAppDashboardChannel(tok, "SAIOS", countryCode, { fastUi });
+          saIos = await fetchAppDashboardChannel(tok, "SAIOS", resolvedCountry, { fastUi });
         }
       }
     }
-    const saAndroid = await fetchAppDashboardChannel(tok, "SAAndroid", countryCode, { fastUi });
+    const saAndroid = await fetchAppDashboardChannel(tok, "SAAndroid", resolvedCountry, { fastUi });
 
     const dapiRuid = String(
       saIos?.data?.response?.profile?.ruid ||
@@ -6194,7 +6285,7 @@ async function doDailyCheckInAPI(existingToken) {
   try {
     const { tzName } = getDeviceTimezone();
     const ipCountry = await getIPCountry();
-    let countryCode = ipCountry || "us";
+    let countryCode = ipCountry;
     let activeToken = existingToken;
 
     const fetchFreshEarnHtml = () =>
@@ -6268,7 +6359,7 @@ async function doDailyCheckInAPI(existingToken) {
       }
     }
 
-    // Ưu tiên country của chính hồ sơ Rewards để tránh lệch vùng IP/VPN khi gửi type=103
+    // Ưu tiên tuyệt đối vùng mạng thực tế (ipCountry) để KHÔNG BAO GIỜ ép vùng sang US khi người dùng không bật VPN!
     const profileCountry = String(
       saiosDash.data?.response?.profile?.attributes?.country ||
       saiosDash.data?.response?.country ||
@@ -6276,7 +6367,7 @@ async function doDailyCheckInAPI(existingToken) {
       saAndroidDash.data?.response?.country ||
       ""
     ).trim().toLowerCase();
-    countryCode = profileCountry || ipCountry || "us";
+    countryCode = ipCountry || (profileCountry && profileCountry !== "us" ? profileCountry : "");
     let beforeBalance = Number(saiosDash.data?.response?.balance ?? saAndroidDash.data?.response?.balance) || 0;
 
     const checkInPromo = findAppCheckInPromo(saiosDash);
@@ -6641,7 +6732,7 @@ async function doReadToEarnAPI(existingToken, checkInBalance = null) {
   broadcastStatus();
   try {
     const ipCountry = await getIPCountry();
-    let countryCode = ipCountry || "us";
+    let countryCode = ipCountry;
     const dashRes = await fetchAppDashboardChannel(existingToken, "SAAndroid", countryCode);
     if (!dashRes.ok) {
       console.error("[ReadToEarn] ❌ Không lấy được SAAndroid dashboard:", dashRes.status || "stopped");
@@ -6655,8 +6746,8 @@ async function doReadToEarnAPI(existingToken, checkInBalance = null) {
       };
     }
 
-    const profileCountry = String(dashRes.data?.response?.country || "us").toLowerCase();
-    countryCode = ipCountry || profileCountry || "us";
+    const profileCountry = String(dashRes.data?.response?.country || "").trim().toLowerCase();
+    countryCode = ipCountry || (profileCountry && profileCountry !== "us" ? profileCountry : "");
     let currentBalance = Number(dashRes.data?.response?.balance) || 0;
     const promotions = Array.isArray(dashRes.data?.response?.promotions) ? dashRes.data.response.promotions : [];
     const readPromo = promotions.find(p => {
@@ -8820,7 +8911,7 @@ async function readLiveBalanceSnapshot() {
     forceRefresh: false
   }).catch(() => null);
   if (silentTok) {
-    const bothApp = await fetchBothAppDashboards(silentTok, "us", {
+    const bothApp = await fetchBothAppDashboards(silentTok, "", {
       fastUi: true,
       accountKey: searchState.activeAccountId
     }).catch(() => null);
@@ -9231,7 +9322,7 @@ async function getVisualSearchSeedUrls(customImageUrl = "") {
     pushSeed(customImageUrl);
   }
   try {
-    const res = await fetch("https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-US", {
+    const res = await fetch("https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8", {
       cache: "no-store",
       signal: AbortSignal.timeout(8000)
     });
@@ -9849,7 +9940,7 @@ async function fetchRewardsQuickOverview(force = false) {
       forceRefresh: false
     });
     if (appTok) {
-      const bothDash = await fetchBothAppDashboards(appTok, "us", {
+      const bothDash = await fetchBothAppDashboards(appTok, "", {
         fastUi: true,
         accountKey: searchState.activeAccountId
       });
@@ -10031,15 +10122,9 @@ async function runStandaloneTaskWrapper(taskKey, phaseName, taskFn) {
   searchState.abortSignal = false;
   startKeepAlive();
   broadcastStatus();
-  await captureBalanceBeforeRun({
-    overwriteSession: false,
-    sessionLabel: "Tác vụ 1-Click",
-    startedAt: Date.now()
-  }).catch(() => {});
   try {
     return await taskFn();
   } finally {
-    captureBalanceAfterRun(Date.now()).catch(() => {});
     if (searchState.standaloneTask === taskKey) {
       searchState.standaloneTask = null;
       searchState.lastStatusText = "";
@@ -10416,7 +10501,7 @@ async function fetchFullDoneSummary(force = false) {
     forceRefresh: false
   });
   if (validAppToken) {
-    const bothApp = await fetchBothAppDashboards(validAppToken, "us", {
+    const bothApp = await fetchBothAppDashboards(validAppToken, "", {
       fastUi: true,
       accountKey: searchState.activeAccountId
     });

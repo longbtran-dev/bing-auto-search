@@ -35,7 +35,6 @@ document.addEventListener("DOMContentLoaded", () => {
   const stampsSubEl = document.getElementById("stampsSub");
   const stampsDotsEl = document.getElementById("stampsDots");
   const streaksListEl = document.getElementById("streaksList");
-  const auditFooterText = document.getElementById("auditFooterText");
   const closeBtn = document.getElementById("closeBtn");
 
   const FEATURE_ICONS = {
@@ -345,12 +344,6 @@ document.addEventListener("DOMContentLoaded", () => {
           ? "Bấm nút trên để tự động chạy bổ sung đúng các mục đang thiếu"
           : "Hệ thống đã quét kiểm tra lần cuối — tất cả tác vụ đều đã hoàn tất";
       }
-    }
-
-    if (auditFooterText) {
-      auditFooterText.textContent = missingCnt > 0
-        ? "Còn " + missingCnt + " mục chưa đủ tiến độ · Hãy bấm Chạy bù để hoàn tất nốt."
-        : "Đã hoàn thành đầy đủ 10/10 hạng mục · Kiểm tra điểm tổng trực tiếp trên trang Microsoft Rewards.";
     }
 
     if (featuresListEl) {
