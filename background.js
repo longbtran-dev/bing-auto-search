@@ -2035,11 +2035,52 @@ chrome.alarms.onAlarm.addListener(item => {
     }
   }
 });
+function withPromiseTimeout(promise, ms, fallbackValue = null) {
+  return new Promise(resolve => {
+    let settled = false;
+    const tId = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(fallbackValue);
+      }
+    }, ms);
+    Promise.resolve(promise)
+      .then(val => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(tId);
+          resolve(val);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(tId);
+          resolve(fallbackValue);
+        }
+      });
+  });
+}
 async function tryRecoverSearch() {
   if (!searchState.isRunning) {
-    const storageData = await chrome.storage.local.get(["searchRunning", "searchStateBackup"]);
+    const [storageData, sessionData] = await Promise.all([
+      chrome.storage.local.get(["searchRunning", "searchStateBackup"]).catch(() => ({})),
+      chrome.storage.session?.get
+        ? chrome.storage.session.get(["activeSearchSession"]).catch(() => ({}))
+        : Promise.resolve({})
+    ]);
     if (storageData.searchRunning && storageData.searchStateBackup) {
       const tempVal = storageData.searchStateBackup;
+      const lastTouchMs = Number(tempVal.updatedAt || tempVal.startTime) || 0;
+      const isSameLiveSession =
+        Boolean(sessionData?.activeSearchSession) &&
+        lastTouchMs > 0 &&
+        Date.now() - lastTouchMs < 15 * 60 * 1000;
+      if (!isSameLiveSession) {
+        console.log("[BingAutoSearch] 🧹 Dọn dẹp trạng thái phiên chạy cũ từ lần mở trình duyệt trước (tránh khóa nút UI).");
+        clearSearchBackup();
+        return;
+      }
       console.log("[BingAutoSearch] 🔄 Recovering from SW restart...", tempVal);
       searchState.isRunning = true;
       searchState.isSearchOnlyRun = Boolean(tempVal.isSearchOnlyRun);
@@ -2229,29 +2270,32 @@ function extractRscStreamText(html) {
   return rsc;
 }
 async function fetchFlyoutViewModel() {
-  try {
-    const res = await fetch("https://www.bing.com/rewards/panelflyout?channel=bingflyout&partnerId=BingRewards", {
-      credentials: "include",
-      cache: "no-store"
-    });
-    if (!res.ok) {
+  return withPromiseTimeout((async () => {
+    try {
+      const res = await fetch("https://www.bing.com/rewards/panelflyout?channel=bingflyout&partnerId=BingRewards", {
+        credentials: "include",
+        cache: "no-store",
+        signal: AbortSignal.timeout(7000)
+      });
+      if (!res.ok) {
+        return null;
+      }
+      const html = await res.text();
+      const marker = "window.flyoutViewModel";
+      const idx = html.indexOf(marker);
+      if (idx === -1) {
+        return null;
+      }
+      const eqIdx = html.indexOf("=", idx + marker.length);
+      if (eqIdx === -1) {
+        return null;
+      }
+      return extractJsonFromStrAt(html, eqIdx + 1);
+    } catch (err) {
+      console.warn("[BingAutoSearch] ⚠️ fetchFlyoutViewModel error:", err.message);
       return null;
     }
-    const html = await res.text();
-    const marker = "window.flyoutViewModel";
-    const idx = html.indexOf(marker);
-    if (idx === -1) {
-      return null;
-    }
-    const eqIdx = html.indexOf("=", idx + marker.length);
-    if (eqIdx === -1) {
-      return null;
-    }
-    return extractJsonFromStrAt(html, eqIdx + 1);
-  } catch (err) {
-    console.warn("[BingAutoSearch] ⚠️ fetchFlyoutViewModel error:", err.message);
-    return null;
-  }
+  })(), 7500, null);
 }
 function getFlyoutTodayKey(vm) {
   const offsetStr = vm?.flyoutResult?.dailyCheckInPromotion?.attributes?.markettimeoffset;
@@ -5381,33 +5425,36 @@ let _appChannelMutex = Promise.resolve();
 async function fetchAppDashboardChannel(accessToken, channel = "SAAndroid", countryCode = "", options = {}) {
   const fastUi = Boolean(options.fastUi);
   const resolvedCountry = countryCode || (await getIPCountry());
-  const runRequest = async () => {
-    await enableBingAppUA(channel === "SAIOS" ? SAIOS_CHECKIN_UA : SAANDROID_APP_UA);
-    const url = "https://prod.rewardsplatform.microsoft.com/dapi/me?channel=" + encodeURIComponent(channel) + "&options=613";
-    const init = {
-      method: "GET",
-      headers: getAppPlatformHeaders(accessToken, channel, resolvedCountry)
-    };
-    const res = fastUi
-      ? await fetch(url, { ...init, signal: AbortSignal.timeout(6500) }).catch(() => null)
-      : await fetchWithLagGuard(url, init, {
-          label: "AppDashboard/" + channel,
-          timeoutMs: 15000
-        });
-    if (!res || !res.ok) {
-      return {
-        ok: false,
-        status: res ? res.status : 0,
-        data: null
+  const runRequest = () =>
+    withPromiseTimeout((async () => {
+      await enableBingAppUA(channel === "SAIOS" ? SAIOS_CHECKIN_UA : SAANDROID_APP_UA);
+      const url = "https://prod.rewardsplatform.microsoft.com/dapi/me?channel=" + encodeURIComponent(channel) + "&options=613";
+      const init = {
+        method: "GET",
+        headers: getAppPlatformHeaders(accessToken, channel, resolvedCountry)
       };
-    }
-    const json = await res.json().catch(() => null);
-    return {
-      ok: Boolean(json?.response),
-      status: res.status,
-      data: json
-    };
-  };
+      const res = fastUi
+        ? await fetch(url, { ...init, signal: AbortSignal.timeout(6000) }).catch(() => null)
+        : await fetchWithRetry(url, init, {
+            maxAttempts: 2,
+            backoff: [2000],
+            label: "AppDashboard/" + channel,
+            timeoutMs: 10000
+          });
+      if (!res || !res.ok) {
+        return {
+          ok: false,
+          status: res ? res.status : 0,
+          data: null
+        };
+      }
+      const json = await res.json().catch(() => null);
+      return {
+        ok: Boolean(json?.response),
+        status: res.status,
+        data: json
+      };
+    })(), fastUi ? 7000 : 14000, { ok: false, status: 0, data: null });
   const next = _appChannelMutex.then(runRequest, runRequest);
   _appChannelMutex = next.then(() => {}, () => {});
   return next;
@@ -6166,16 +6213,14 @@ async function getAccountAge(accessToken, countryCode) {
     const {
       tzName
     } = getDeviceTimezone();
-    const response = await fetchWithLagGuard("https://prod.rewardsplatform.microsoft.com/dapi/me", {
+    const response = await fetch("https://prod.rewardsplatform.microsoft.com/dapi/me", {
       headers: {
         Authorization: "Bearer " + accessToken,
         "X-Rewards-Language": "en",
         "X-Rewards-ismobile": "true",
         "X-Rewards-TimeZone": tzName
-      }
-    }, {
-      label: "SmartMode/getAge",
-      timeoutMs: 10000
+      },
+      signal: AbortSignal.timeout(6000)
     });
     if (response && response.ok) {
       const jsonData = await response.json();
@@ -9727,6 +9772,7 @@ function backupSearchState() {
     isSearchOnlyRun: Boolean(searchState.isSearchOnlyRun),
     activeSearchMode: searchState.activeSearchMode || null,
     startTime: searchState.startTime,
+    updatedAt: Date.now(),
     completedTotal: searchState.completedTotal,
     settings: searchState.settings,
     usedKeywords: searchState.usedKeywords
@@ -9735,10 +9781,16 @@ function backupSearchState() {
     searchRunning: true,
     searchStateBackup: optionsObj
   };
-  chrome.storage.local.set(optionsObj2);
+  chrome.storage.local.set(optionsObj2).catch?.(() => {});
+  if (chrome.storage.session?.set) {
+    chrome.storage.session.set({ activeSearchSession: true }).catch?.(() => {});
+  }
 }
 function clearSearchBackup() {
-  chrome.storage.local.remove(["searchRunning", "searchStateBackup"]);
+  chrome.storage.local.remove(["searchRunning", "searchStateBackup"])?.catch?.(() => {});
+  if (chrome.storage.session?.remove) {
+    chrome.storage.session.remove(["activeSearchSession"]).catch?.(() => {});
+  }
 }
 async function resetKeywords() {
   searchState.usedKeywords = [];
@@ -9816,30 +9868,45 @@ async function stopAllTasks() {
 }
 
 let _lastOverviewSyncTime = 0;
+let _inFlightOverviewSync = null;
 async function fetchRewardsQuickOverview(force = false) {
   if (searchState.isRunning || searchState.standaloneTask) {
     return getPublicStatusPayload();
+  }
+  if (_inFlightOverviewSync) {
+    return withPromiseTimeout(_inFlightOverviewSync, 10000, getPublicStatusPayload());
   }
   if (!force && Date.now() - _lastOverviewSyncTime < 12000) {
     return getPublicStatusPayload();
   }
   _lastOverviewSyncTime = Date.now();
   ensureTodayTaskStatuses();
-  try {
-    const [vmSettled, earnSettled] = await Promise.allSettled([
-      fetchFlyoutViewModel(),
-      fetch("https://rewards.bing.com/earn?_=" + Date.now(), {
-        credentials: "include",
-        cache: "no-store",
-        headers: {
-          "Cache-Control": "no-cache",
-          Pragma: "no-cache"
-        }
-      }).then(async r => (r.ok ? r.text() : ""))
-    ]);
-    const vm = vmSettled.status === "fulfilled" ? vmSettled.value : null;
-    const earnHtml = earnSettled.status === "fulfilled" ? earnSettled.value : "";
-    const earnRsc = earnHtml ? extractRscStreamText(earnHtml) : "";
+  const runSync = (async () => {
+    try {
+      const [vmSettled, earnSettled] = await Promise.allSettled([
+        fetchFlyoutViewModel(),
+        withPromiseTimeout(
+          fetch("https://rewards.bing.com/earn?_=" + Date.now(), {
+            credentials: "include",
+            cache: "no-store",
+            headers: {
+              "Cache-Control": "no-cache",
+              Pragma: "no-cache"
+            },
+            signal: AbortSignal.timeout(7500)
+          })
+            .then(async r => (r.ok ? r.text() : ""))
+            .catch(() => ""),
+          8000,
+          ""
+        )
+      ]);
+      const vm = vmSettled.status === "fulfilled" ? vmSettled.value : null;
+      const earnHtml = earnSettled.status === "fulfilled" ? earnSettled.value : "";
+      if (!vm && !earnHtml) {
+        _lastOverviewSyncTime = 0;
+      }
+      const earnRsc = earnHtml ? extractRscStreamText(earnHtml) : "";
 
     // Tự động phát hiện đổi tài khoản hoặc sang chu kỳ ngày mới để xóa trạng thái cũ
     syncAccountAndCycleContext(vm, earnRsc);
@@ -9932,13 +9999,20 @@ async function fetchRewardsQuickOverview(force = false) {
       }
     }
 
-    // 4 & 5. Đồng bộ App (SAIOS + SAAndroid) & Đối chiếu đa nguồn cho Đọc báo + Check-In
+    // Broadcast tiến độ Web ngay lập tức trước khi đọc thêm dữ liệu App để giao diện không bao giờ chờ lâu
+    broadcastStatus();
+
+    // 4 & 5. Đồng bộ App (SAIOS + SAAndroid) — KHÔNG BAO GIỜ mở tab OAuth 30s ngầm khi chỉ quét trạng thái UI
     let saIos = null;
     let saAndroid = null;
-    const appTok = await getAccountScopedAppToken(searchState.activeAccountId, {
-      allowBackgroundTab: Boolean(force),
-      forceRefresh: false
-    });
+    const appTok = await withPromiseTimeout(
+      getAccountScopedAppToken(searchState.activeAccountId, {
+        allowBackgroundTab: false,
+        forceRefresh: false
+      }),
+      5500,
+      null
+    );
     if (appTok) {
       const bothDash = await fetchBothAppDashboards(appTok, "", {
         fastUi: true,
@@ -10102,11 +10176,21 @@ async function fetchRewardsQuickOverview(force = false) {
       }
     }
 
-    broadcastStatus();
-  } catch (err) {
-    console.warn("[BingAutoSearch] ⚠️ Quick overview sync error:", err.message);
+      broadcastStatus();
+    } catch (err) {
+      _lastOverviewSyncTime = 0;
+      console.warn("[BingAutoSearch] ⚠️ Quick overview sync error:", err.message);
+    }
+    return getPublicStatusPayload();
+  })();
+  _inFlightOverviewSync = runSync;
+  try {
+    return await withPromiseTimeout(runSync, 11000, getPublicStatusPayload());
+  } finally {
+    if (_inFlightOverviewSync === runSync) {
+      _inFlightOverviewSync = null;
+    }
   }
-  return getPublicStatusPayload();
 }
 
 async function runStandaloneTaskWrapper(taskKey, phaseName, taskFn) {
@@ -10461,23 +10545,37 @@ async function fetchFullDoneSummary(force = false) {
     "Cache-Control": "no-cache",
     Pragma: "no-cache"
   };
+  const fetchTextSafe = url =>
+    withPromiseTimeout(
+      fetch(url, {
+        credentials: "include",
+        cache: "no-store",
+        headers: noCacheHdrs,
+        signal: AbortSignal.timeout(7500)
+      })
+        .then(async r => (r.ok ? r.text() : ""))
+        .catch(() => ""),
+      8000,
+      ""
+    );
+  const fetchJsonSafe = url =>
+    withPromiseTimeout(
+      fetch(url, {
+        credentials: "include",
+        cache: "no-store",
+        headers: noCacheHdrs,
+        signal: AbortSignal.timeout(7500)
+      })
+        .then(async r => (r.ok ? r.json() : null))
+        .catch(() => null),
+      8000,
+      null
+    );
   const webTasksToFetch = [
     fetchFlyoutViewModel(),
-    fetch("https://rewards.bing.com/earn?_=" + nowBust, {
-      credentials: "include",
-      cache: "no-store",
-      headers: noCacheHdrs
-    }).then(async r => (r.ok ? r.text() : "")),
-    fetch("https://rewards.bing.com/dashboard?_=" + nowBust, {
-      credentials: "include",
-      cache: "no-store",
-      headers: noCacheHdrs
-    }).then(async r => (r.ok ? r.text() : "")),
-    fetch("https://rewards.bing.com/api/getuserinfo?type=1&_=" + nowBust, {
-      credentials: "include",
-      cache: "no-store",
-      headers: noCacheHdrs
-    }).then(async r => (r.ok ? r.json() : null))
+    fetchTextSafe("https://rewards.bing.com/earn?_=" + nowBust),
+    fetchTextSafe("https://rewards.bing.com/dashboard?_=" + nowBust),
+    fetchJsonSafe("https://rewards.bing.com/api/getuserinfo?type=1&_=" + nowBust)
   ];
 
   const [vmRes, earnRes, dashRes, uiRes] = await Promise.allSettled(webTasksToFetch);
@@ -10496,10 +10594,14 @@ async function fetchFullDoneSummary(force = false) {
 
   let saIos = null;
   let saAndroid = null;
-  const validAppToken = await getAccountScopedAppToken(searchState.activeAccountId, {
-    allowBackgroundTab: Boolean(force),
-    forceRefresh: false
-  });
+  const validAppToken = await withPromiseTimeout(
+    getAccountScopedAppToken(searchState.activeAccountId, {
+      allowBackgroundTab: false,
+      forceRefresh: false
+    }),
+    5500,
+    null
+  );
   if (validAppToken) {
     const bothApp = await fetchBothAppDashboards(validAppToken, "", {
       fastUi: true,
@@ -11253,46 +11355,73 @@ function buildStreaksBreakdownSummary({
   };
 }
 
+let _bgInitPromise = null;
+function ensureBackgroundReady() {
+  if (!_bgInitPromise) {
+    _bgInitPromise = (async () => {
+      try {
+        await loadSettings();
+      } catch (err) {
+        console.warn("[BingAutoSearch] Startup loadSettings error:", err);
+      }
+      await disableMobileUA().catch(() => {});
+      await disableBingAppUA().catch(() => {});
+      await tryRecoverSearch().catch(() => {});
+    })();
+  }
+  return withPromiseTimeout(_bgInitPromise, 1800, null);
+}
+
 chrome.runtime.onMessage.addListener((item, index, sendResponse) => {
+  if (!item || !item.type) {
+    sendResponse({ success: false });
+    return false;
+  }
   switch (item.type) {
     case "START_SEARCH":
-      if (item.settings) {
-        searchState.settings = {
-          ...searchState.settings,
-          ...item.settings
-        };
-        saveSettings();
-      }
-      startSearch();
-      sendResponse({
-        success: true
+      ensureBackgroundReady().then(() => {
+        if (item.settings) {
+          searchState.settings = {
+            ...searchState.settings,
+            ...item.settings
+          };
+          saveSettings();
+        }
+        startSearch();
+        sendResponse({
+          success: true
+        });
       });
-      break;
+      return true;
     case "START_SEARCH_ONLY":
-      if (item.settings) {
-        searchState.settings = {
-          ...searchState.settings,
-          ...item.settings
-        };
-        saveSettings();
-      }
-      startSearch({
-        searchOnly: true,
-        overrideMode: item.mode === "mobile" ? "mobile" : "desktop"
+      ensureBackgroundReady().then(() => {
+        if (item.settings) {
+          searchState.settings = {
+            ...searchState.settings,
+            ...item.settings
+          };
+          saveSettings();
+        }
+        startSearch({
+          searchOnly: true,
+          overrideMode: item.mode === "mobile" ? "mobile" : "desktop"
+        });
+        sendResponse({
+          success: true
+        });
       });
-      sendResponse({
-        success: true
-      });
-      break;
+      return true;
     case "RUN_CATCH_UP_ALL":
-      startSearch({
-        catchUpOnly: true,
-        silentDoneTab: Boolean(item.silentDoneTab)
+      ensureBackgroundReady().then(() => {
+        startSearch({
+          catchUpOnly: true,
+          silentDoneTab: Boolean(item.silentDoneTab)
+        });
+        sendResponse({
+          success: true
+        });
       });
-      sendResponse({
-        success: true
-      });
-      break;
+      return true;
     case "STOP_SEARCH":
       stopAllTasks().then(() => {
         sendResponse({
@@ -11301,41 +11430,49 @@ chrome.runtime.onMessage.addListener((item, index, sendResponse) => {
       });
       return true;
     case "GET_STATUS":
-      sendResponse(getPublicStatusPayload());
-      break;
-    case "SYNC_REWARDS_OVERVIEW":
-      fetchRewardsQuickOverview(Boolean(item.force)).then(payload => {
-        sendResponse(payload);
-      }).catch(() => {
+      ensureBackgroundReady().then(() => {
         sendResponse(getPublicStatusPayload());
       });
       return true;
+    case "SYNC_REWARDS_OVERVIEW":
+      ensureBackgroundReady()
+        .then(() => fetchRewardsQuickOverview(Boolean(item.force)))
+        .then(payload => {
+          sendResponse(payload);
+        })
+        .catch(() => {
+          sendResponse(getPublicStatusPayload());
+        });
+      return true;
     case "UPDATE_SETTINGS":
-      searchState.settings = {
-        ...searchState.settings,
-        ...item.settings
-      };
-      saveSettings();
-      sendResponse({
-        success: true
+      ensureBackgroundReady().then(() => {
+        searchState.settings = {
+          ...searchState.settings,
+          ...item.settings
+        };
+        saveSettings();
+        sendResponse({
+          success: true
+        });
       });
-      break;
+      return true;
     case "RESET_KEYWORDS":
-      resetKeywords().then(() => sendResponse({
-        success: true
-      }));
+      ensureBackgroundReady()
+        .then(() => resetKeywords())
+        .then(() => sendResponse({ success: true }))
+        .catch(() => sendResponse({ success: false }));
       return true;
     case "CLEAR_CACHE":
       clearBingSession().then(() => sendResponse({
         success: true
-      }));
+      })).catch(() => sendResponse({ success: false }));
       return true;
     case "GET_ACCOUNT_AGE":
       (async () => {
         try {
           let tempVal = _cachedAccountAge;
           if (tempVal === null && _lastKnownToken) {
-            tempVal = await getAccountAge(_lastKnownToken, _lastKnownEmail);
+            tempVal = await withPromiseTimeout(getAccountAge(_lastKnownToken, _lastKnownEmail), 6500, null);
           }
           sendResponse({
             age: tempVal !== null ? tempVal : -1
@@ -11348,90 +11485,108 @@ chrome.runtime.onMessage.addListener((item, index, sendResponse) => {
       })();
       return true;
     case "DO_CHECK_IN":
-      runStandaloneCheckIn().then(res => sendResponse(res)).catch(err => sendResponse({
-        success: false,
-        message: err.message
-      }));
+      ensureBackgroundReady()
+        .then(() => runStandaloneCheckIn())
+        .then(res => sendResponse(res))
+        .catch(err => sendResponse({ success: false, message: err.message }));
       return true;
     case "DO_READ_TO_EARN":
-      runStandaloneReadToEarn().then(res => sendResponse(res)).catch(err => sendResponse({
-        success: false,
-        message: err.message
-      }));
+      ensureBackgroundReady()
+        .then(() => runStandaloneReadToEarn())
+        .then(res => sendResponse(res))
+        .catch(err => sendResponse({ success: false, message: err.message }));
       return true;
     case "DO_DAILY_SET":
-      runStandaloneDailySet().then(res => sendResponse(res)).catch(err => sendResponse({
-        success: false,
-        message: err.message
-      }));
+      ensureBackgroundReady()
+        .then(() => runStandaloneDailySet())
+        .then(res => sendResponse(res))
+        .catch(err => sendResponse({ success: false, message: err.message }));
       return true;
     case "DO_QUESTS":
-      runStandaloneQuests().then(res => sendResponse(res)).catch(err => sendResponse({
-        success: false,
-        message: err.message
-      }));
+      ensureBackgroundReady()
+        .then(() => runStandaloneQuests())
+        .then(res => sendResponse(res))
+        .catch(err => sendResponse({ success: false, message: err.message }));
       return true;
     case "DO_EXPLORE_BING":
-      runStandaloneExploreBing().then(res => sendResponse(res)).catch(err => sendResponse({
-        success: false,
-        message: err.message
-      }));
+      ensureBackgroundReady()
+        .then(() => runStandaloneExploreBing())
+        .then(res => sendResponse(res))
+        .catch(err => sendResponse({ success: false, message: err.message }));
       return true;
     case "DO_STREAK_PERK":
-      runStandaloneStreakPerk().then(res => sendResponse(res)).catch(err => sendResponse({
-        success: false,
-        message: err.message
-      }));
+      ensureBackgroundReady()
+        .then(() => runStandaloneStreakPerk())
+        .then(res => sendResponse(res))
+        .catch(err => sendResponse({ success: false, message: err.message }));
       return true;
     case "DO_CLAIM_POINTS":
-      runStandaloneClaimPoints().then(res => sendResponse(res)).catch(err => sendResponse({
-        success: false,
-        message: err.message
-      }));
+      ensureBackgroundReady()
+        .then(() => runStandaloneClaimPoints())
+        .then(res => sendResponse(res))
+        .catch(err => sendResponse({ success: false, message: err.message }));
       return true;
     case "GET_VISUAL_SEARCH_STATUS":
-      fetchVisualSearchStreakStatus().then(vsStatus => {
-        sendResponse(vsStatus);
-      }).catch(err => {
-        sendResponse({
-          isCurrentDayCompleted: false,
-          error: err.message
+      ensureBackgroundReady()
+        .then(() => fetchVisualSearchStreakStatus())
+        .then(vsStatus => {
+          sendResponse(vsStatus);
+        })
+        .catch(err => {
+          sendResponse({
+            isCurrentDayCompleted: false,
+            error: err.message
+          });
         });
-      });
       return true;
     case "GET_DONE_SUMMARY":
-      fetchFullDoneSummary(Boolean(item.force)).then(summary => {
-        sendResponse(summary);
-      }).catch(err => {
-        sendResponse({
-          error: err.message,
-          features: []
+      ensureBackgroundReady()
+        .then(() => withPromiseTimeout(fetchFullDoneSummary(Boolean(item.force)), 12000, null))
+        .then(summary => {
+          if (summary && Array.isArray(summary.features)) {
+            sendResponse(summary);
+          } else {
+            sendResponse({
+              error: "timeout",
+              features: []
+            });
+          }
+        })
+        .catch(err => {
+          sendResponse({
+            error: err.message,
+            features: []
+          });
         });
-      });
       return true;
     case "DO_VISUAL_SEARCH":
-      runStandaloneVisualSearch({
-        mode: item.mode,
-        imageUrl: item.imageUrl,
-        imageDataUrl: item.imageDataUrl,
-        fileName: item.fileName
-      }).then(res => {
-        sendResponse(res);
-      }).catch(err => {
-        sendResponse({
-          success: false,
-          error: err.message
+      ensureBackgroundReady()
+        .then(() =>
+          runStandaloneVisualSearch({
+            mode: item.mode,
+            imageUrl: item.imageUrl,
+            imageDataUrl: item.imageDataUrl,
+            fileName: item.fileName
+          })
+        )
+        .then(res => {
+          sendResponse(res);
+        })
+        .catch(err => {
+          sendResponse({
+            success: false,
+            error: err.message
+          });
         });
-      });
       return true;
     case "CHECK_LICENSE":
       sendResponse({
         active: true,
         message: ""
       });
-      break;
+      return false;
   }
-  return true;
+  return false;
 });
 function blockWebRTCLeak() {
   if (chrome.privacy && chrome.privacy.network) {
@@ -11444,14 +11599,10 @@ function blockWebRTCLeak() {
   }
 }
 blockWebRTCLeak();
-(async () => {
-  await loadSettings();
-  await saveSettings();
-})();
-disableMobileUA();
-tryRecoverSearch();
+ensureBackgroundReady();
 chrome.runtime.onStartup.addListener(() => {
   console.log("[BingAutoSearch] Browser Started - onStartup Triggered!");
+  clearSearchBackup();
 });
 async function attemptFarmStart() {
   let numVal = 0;

@@ -154,17 +154,60 @@ document.addEventListener("DOMContentLoaded", () => {
   const mobileCountDownBtn = document.getElementById("mobileCountDown");
   const mobileCountUpBtn = document.getElementById("mobileCountUp");
 
+  function sendMessageSafe(payload, { timeoutMs = 6000, retries = 2, retryDelayMs = 250 } = {}) {
+    return new Promise(resolve => {
+      if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+        resolve(null);
+        return;
+      }
+      const attemptSend = attempt => {
+        let done = false;
+        let timer = null;
+        if (timeoutMs > 0) {
+          timer = setTimeout(() => {
+            if (done) return;
+            done = true;
+            if (attempt < retries) {
+              setTimeout(() => attemptSend(attempt + 1), retryDelayMs);
+            } else {
+              resolve(null);
+            }
+          }, timeoutMs);
+        }
+        try {
+          chrome.runtime.sendMessage(payload, res => {
+            const lastErr = chrome.runtime?.lastError;
+            if (done) return;
+            done = true;
+            if (timer) clearTimeout(timer);
+            if ((lastErr || res === undefined) && attempt < retries) {
+              setTimeout(() => attemptSend(attempt + 1), retryDelayMs * (attempt + 1));
+              return;
+            }
+            resolve(lastErr ? null : (res ?? null));
+          });
+        } catch (err) {
+          if (done) return;
+          done = true;
+          if (timer) clearTimeout(timer);
+          if (attempt < retries) {
+            setTimeout(() => attemptSend(attempt + 1), retryDelayMs * (attempt + 1));
+          } else {
+            resolve(null);
+          }
+        }
+      };
+      attemptSend(0);
+    });
+  }
+
   function refreshStatus() {
-    chrome.runtime.sendMessage({
-      type: "GET_STATUS"
-    }, statusRes => {
+    sendMessageSafe({ type: "GET_STATUS" }, { timeoutMs: 4000, retries: 2 }).then(statusRes => {
       if (statusRes) {
         renderState(statusRes);
       }
     });
-    chrome.runtime.sendMessage({
-      type: "GET_ACCOUNT_AGE"
-    }, ageRes => {
+    sendMessageSafe({ type: "GET_ACCOUNT_AGE" }, { timeoutMs: 5000, retries: 1 }).then(ageRes => {
       const smartModeAgeEl = document.getElementById("smartModeAge");
       if (smartModeAgeEl && ageRes && ageRes.age >= 0) {
         smartModeAgeEl.textContent = "(" + Math.floor(ageRes.age) + "d)";
@@ -174,7 +217,10 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  function syncRewardsOverview(force = false) {
+  let isSyncInFlight = false;
+  function syncRewardsOverview(force = false, allowWarmupRetry = false) {
+    if (isSyncInFlight) return;
+    isSyncInFlight = true;
     const syncLabelEl = syncOverviewBtn ? syncOverviewBtn.querySelector("span") : null;
     if (syncOverviewBtn) {
       syncOverviewBtn.disabled = true;
@@ -184,10 +230,11 @@ document.addEventListener("DOMContentLoaded", () => {
         syncOverviewBtn.textContent = "Đang quét...";
       }
     }
-    chrome.runtime.sendMessage({
-      type: "SYNC_REWARDS_OVERVIEW",
-      force
-    }, res => {
+    sendMessageSafe(
+      { type: "SYNC_REWARDS_OVERVIEW", force },
+      { timeoutMs: 12000, retries: 2, retryDelayMs: 300 }
+    ).then(res => {
+      isSyncInFlight = false;
       if (syncOverviewBtn) {
         syncOverviewBtn.disabled = false;
         if (syncLabelEl) {
@@ -198,6 +245,14 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       if (res) {
         renderState(res);
+        if (allowWarmupRetry && res.taskStatuses) {
+          const allStillIdle = Object.values(res.taskStatuses).every(item => !item || item.state === "idle");
+          if (allStillIdle && !res.isBusy) {
+            setTimeout(() => syncRewardsOverview(true, false), 3000);
+          }
+        }
+      } else if (allowWarmupRetry) {
+        setTimeout(() => syncRewardsOverview(true, false), 2500);
       }
     });
   }
@@ -543,31 +598,28 @@ document.addEventListener("DOMContentLoaded", () => {
   startBtn.addEventListener("click", () => {
     const settings = collectSettingsFromUI();
     saveSettingsToBg(settings);
-    chrome.runtime.sendMessage({
-      type: "START_SEARCH",
-      settings
-    }, res => {
+    sendMessageSafe({ type: "START_SEARCH", settings }, { timeoutMs: 5000, retries: 2 }).then(res => {
       if (res?.success) {
         showToast("🚀 Bắt đầu chạy tất cả theo tùy chọn!");
         refreshStatus();
+      } else {
+        showToast("⚠️ Đang khởi tạo tiện ích nền, hãy bấm lại!", "error");
       }
     });
   });
 
   stopBtn.addEventListener("click", () => {
-    chrome.runtime.sendMessage({
-      type: "STOP_SEARCH"
-    }, res => {
+    sendMessageSafe({ type: "STOP_SEARCH" }, { timeoutMs: 5000, retries: 2 }).then(res => {
       if (res?.success) {
         showToast("⏹ Đã dừng tác vụ", "error");
-        refreshStatus();
       }
+      refreshStatus();
     });
   });
 
   if (syncOverviewBtn) {
     syncOverviewBtn.addEventListener("click", () => {
-      syncRewardsOverview(true);
+      syncRewardsOverview(true, false);
     });
   }
 
@@ -576,9 +628,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const settings = collectSettingsFromUI();
     saveSettingsToBg(settings);
     showToast(startToastText);
-    chrome.runtime.sendMessage(msgPayload, res => {
+    sendMessageSafe(msgPayload, { timeoutMs: 0, retries: 2, retryDelayMs: 250 }).then(res => {
       refreshStatus();
       if (!res) {
+        showToast("⚠️ Mất kết nối tạm thời với tiến trình nền — hãy bấm thử lại!", "error");
         return;
       }
       if (res.busy) {
@@ -685,14 +738,16 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnSearchPc) {
     btnSearchPc.addEventListener("click", () => {
       const settings = collectSettingsFromUI();
-      chrome.runtime.sendMessage({
+      sendMessageSafe({
         type: "START_SEARCH_ONLY",
         mode: "desktop",
         settings
-      }, res => {
+      }, { timeoutMs: 5000, retries: 2 }).then(res => {
         if (res?.success) {
           showToast("💻 Bắt đầu chạy riêng Search PC!");
           refreshStatus();
+        } else {
+          showToast("⚠️ Tiến trình nền chưa sẵn sàng, hãy bấm lại!", "error");
         }
       });
     });
@@ -701,14 +756,16 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnSearchMobile) {
     btnSearchMobile.addEventListener("click", () => {
       const settings = collectSettingsFromUI();
-      chrome.runtime.sendMessage({
+      sendMessageSafe({
         type: "START_SEARCH_ONLY",
         mode: "mobile",
         settings
-      }, res => {
+      }, { timeoutMs: 5000, retries: 2 }).then(res => {
         if (res?.success) {
           showToast("📱 Bắt đầu chạy riêng Search Mobile!");
           refreshStatus();
+        } else {
+          showToast("⚠️ Tiến trình nền chưa sẵn sàng, hãy bấm lại!", "error");
         }
       });
     });
@@ -1022,7 +1079,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   refreshStatus();
-  syncRewardsOverview(true);
+  syncRewardsOverview(true, true);
 
   const appVersionEl = document.getElementById("appVersion");
   if (appVersionEl) {

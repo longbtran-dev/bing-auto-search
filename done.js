@@ -105,6 +105,76 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let busyPollTimer = null;
 
+  function sendMessageSafe(payload, { timeoutMs = 8000, retries = 2, retryDelayMs = 250 } = {}) {
+    return new Promise(resolve => {
+      if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+        resolve(null);
+        return;
+      }
+      const attemptSend = attempt => {
+        let done = false;
+        let timer = null;
+        if (timeoutMs > 0) {
+          timer = setTimeout(() => {
+            if (done) return;
+            done = true;
+            if (attempt < retries) {
+              setTimeout(() => attemptSend(attempt + 1), retryDelayMs);
+            } else {
+              resolve(null);
+            }
+          }, timeoutMs);
+        }
+        try {
+          chrome.runtime.sendMessage(payload, res => {
+            const lastErr = chrome.runtime?.lastError;
+            if (done) return;
+            done = true;
+            if (timer) clearTimeout(timer);
+            if ((lastErr || res === undefined) && attempt < retries) {
+              setTimeout(() => attemptSend(attempt + 1), retryDelayMs * (attempt + 1));
+              return;
+            }
+            resolve(lastErr ? null : (res ?? null));
+          });
+        } catch (err) {
+          if (done) return;
+          done = true;
+          if (timer) clearTimeout(timer);
+          if (attempt < retries) {
+            setTimeout(() => attemptSend(attempt + 1), retryDelayMs * (attempt + 1));
+          } else {
+            resolve(null);
+          }
+        }
+      };
+      attemptSend(0);
+    });
+  }
+
+  function buildOfflineFallbackSummary() {
+    const items = [
+      { key: "searchpc", name: "Search PC", accent: "blue", state: "idle", detail: "Chờ mạng / phiên đăng nhập Bing sẵn sàng", statusBadge: "Sẵn sàng", actionType: "START_SEARCH_ONLY", actionMode: "desktop" },
+      { key: "searchmobile", name: "Search Mobile", accent: "purple", state: "idle", detail: "Chờ mạng / phiên đăng nhập Bing sẵn sàng", statusBadge: "Sẵn sàng", actionType: "START_SEARCH_ONLY", actionMode: "mobile" },
+      { key: "readtoearn", name: "Đọc báo (Read to Earn)", accent: "amber", state: "idle", detail: "Bấm Chạy bù hoặc Quét kiểm tra lại để kiểm tra", statusBadge: "Sẵn sàng", actionType: "DO_READ_TO_EARN" },
+      { key: "checkin", name: "Check-In App", accent: "cyan", state: "idle", detail: "Bấm Chạy bù hoặc Quét kiểm tra lại để kiểm tra", statusBadge: "Sẵn sàng", actionType: "DO_CHECK_IN" },
+      { key: "dailyset", name: "Daily Set & Thẻ ngày", accent: "violet", state: "idle", detail: "Bấm Chạy bù hoặc Quét kiểm tra lại để kiểm tra", statusBadge: "Sẵn sàng", actionType: "DO_DAILY_SET" },
+      { key: "explore", name: "Explore on Bing", accent: "teal", state: "idle", detail: "Bấm Chạy bù hoặc Quét kiểm tra lại để kiểm tra", statusBadge: "Sẵn sàng", actionType: "DO_EXPLORE_BING" },
+      { key: "visualsearch", name: "Visual Search Streak", accent: "indigo", state: "idle", detail: "Bấm Chạy bù hoặc Quét kiểm tra lại để kiểm tra", statusBadge: "Sẵn sàng", actionType: "DO_VISUAL_SEARCH" },
+      { key: "quest", name: "Làm Quest (Punchcard)", accent: "rose", state: "idle", detail: "Bấm Chạy bù hoặc Quét kiểm tra lại để kiểm tra", statusBadge: "Sẵn sàng", actionType: "DO_QUESTS" },
+      { key: "claim", name: "Nhận Thưởng Chờ (Claim)", accent: "gold", state: "idle", detail: "Bấm Chạy bù hoặc Quét kiểm tra lại để kiểm tra", statusBadge: "Sẵn sàng", actionType: "DO_CLAIM_POINTS" },
+      { key: "streakperk", name: "Bảo vệ Streak & Perk", accent: "emerald", state: "idle", detail: "Bấm Chạy bù hoặc Quét kiểm tra lại để kiểm tra", statusBadge: "Sẵn sàng", actionType: "DO_STREAK_PERK" }
+    ];
+    return {
+      doneFeaturesCount: 0,
+      totalFeaturesCount: items.length,
+      missingCount: items.length,
+      missingTaskNames: ["Đang chờ kết nối Microsoft Rewards — bấm Quét kiểm tra lại hoặc Chạy bù trực tiếp"],
+      isBusy: false,
+      features: items
+    };
+  }
+
   function startBusyPolling() {
     if (busyPollTimer) return;
     busyPollTimer = setInterval(() => {
@@ -113,7 +183,7 @@ document.addEventListener("DOMContentLoaded", () => {
         busyPollTimer = null;
         return;
       }
-      chrome.runtime.sendMessage({ type: "GET_STATUS" }, st => {
+      sendMessageSafe({ type: "GET_STATUS" }, { timeoutMs: 3500, retries: 1 }).then(st => {
         if (!st) return;
         const busyNow = Boolean(st.isBusy || st.isRunning || st.standaloneTask);
         if (busyNow) {
@@ -132,7 +202,7 @@ document.addEventListener("DOMContentLoaded", () => {
         } else {
           clearInterval(busyPollTimer);
           busyPollTimer = null;
-          loadDoneSummary(true);
+          loadDoneSummary(true, 0);
         }
       });
     }, 1600);
@@ -405,25 +475,39 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function loadDoneSummary(isManual = false) {
+  let summaryLoadInFlight = false;
+  function loadDoneSummary(isManual = false, warmupRetriesLeft = 1) {
     if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
       return;
     }
+    if (summaryLoadInFlight) {
+      return;
+    }
+    summaryLoadInFlight = true;
     if (refreshSummaryBtn) {
       refreshSummaryBtn.disabled = true;
     }
     if (refreshSummaryLabel) {
       refreshSummaryLabel.textContent = "Đang quét...";
     }
-    chrome.runtime.sendMessage({ type: "GET_DONE_SUMMARY", force: isManual }, res => {
+    sendMessageSafe(
+      { type: "GET_DONE_SUMMARY", force: isManual },
+      { timeoutMs: 13000, retries: 2, retryDelayMs: 300 }
+    ).then(res => {
+      summaryLoadInFlight = false;
       if (refreshSummaryBtn) {
         refreshSummaryBtn.disabled = false;
       }
       if (refreshSummaryLabel) {
         refreshSummaryLabel.textContent = "Quét kiểm tra lại";
       }
-      if (res && Array.isArray(res.features)) {
+      if (res && Array.isArray(res.features) && res.features.length > 0) {
         renderSummary(res);
+      } else {
+        renderSummary(buildOfflineFallbackSummary());
+        if (warmupRetriesLeft > 0) {
+          setTimeout(() => loadDoneSummary(true, warmupRetriesLeft - 1), 2500);
+        }
       }
     });
   }
@@ -446,9 +530,9 @@ document.addEventListener("DOMContentLoaded", () => {
       payload.bothModes = true;
       payload.keepTabOpen = false;
     }
-    chrome.runtime.sendMessage(payload, () => {
+    sendMessageSafe(payload, { timeoutMs: 0, retries: 2, retryDelayMs: 250 }).then(() => {
       startBusyPolling();
-      setTimeout(() => loadDoneSummary(true), 1000);
+      setTimeout(() => loadDoneSummary(true, 0), 1000);
     });
   }
 
@@ -464,14 +548,21 @@ document.addEventListener("DOMContentLoaded", () => {
       if (catchUpNoteSub) {
         catchUpNoteSub.textContent = "Đang kiểm tra toàn bộ 10 mục và tự động chạy nốt phần còn thiếu...";
       }
-      chrome.runtime.sendMessage({ type: "RUN_CATCH_UP_ALL", silentDoneTab: true }, () => {
-        startBusyPolling();
+      sendMessageSafe({ type: "RUN_CATCH_UP_ALL", silentDoneTab: true }, { timeoutMs: 6000, retries: 2 }).then(res => {
+        if (res?.success) {
+          startBusyPolling();
+        } else {
+          runCatchUpAllBtn.disabled = false;
+          if (runCatchUpAllLabel) {
+            runCatchUpAllLabel.textContent = "⚡ Quét lại & Chạy bù mục còn sót";
+          }
+        }
       });
     });
   }
 
   if (refreshSummaryBtn) {
-    refreshSummaryBtn.addEventListener("click", () => loadDoneSummary(true));
+    refreshSummaryBtn.addEventListener("click", () => loadDoneSummary(true, 0));
   }
 
   if (closeBtn) {
