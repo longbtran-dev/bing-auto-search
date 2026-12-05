@@ -392,6 +392,7 @@ let searchState = {
   standaloneTask: null,
   isSearchOnlyRun: false,
   activeSearchMode: null,
+  sessionMobileTarget: null,
   lastStatusText: "",
   abortSignal: false,
   currentSearch: 0,
@@ -632,6 +633,14 @@ async function loadSettings() {
       searchState.settings.tabCloseDelayMin = storageData.settings.tabCloseDelay;
       searchState.settings.tabCloseDelayMax = storageData.settings.tabCloseDelay + 3000;
       delete searchState.settings.tabCloseDelay;
+    }
+    if (!searchState.settings.farmMode) {
+      if (!searchState.settings.searchCount || searchState.settings.searchCount <= 0) {
+        searchState.settings.searchCount = 30;
+      }
+      if (!searchState.settings.mobileSearchCount || searchState.settings.mobileSearchCount <= 0) {
+        searchState.settings.mobileSearchCount = 20;
+      }
     }
   } else {
     console.log("[BingAutoSearch] 🔍 Storage trống — đang tìm cookie backup bas_settings...");
@@ -1027,7 +1036,9 @@ async function performSearch() {
       setTaskStatus("searchpc", "done", "✅ Xong PC", false);
       searchState.currentPhase = "mobile";
       searchState.currentSearch = 0;
-      searchState.totalSearches = searchState.settings.mobileSearchCount || 20;
+      searchState.totalSearches = searchState.sessionMobileTarget !== null
+        ? searchState.sessionMobileTarget
+        : (searchState.settings.mobileSearchCount || 20);
       if (searchState.settings.smartMode) {
         const tempVal = _cachedAccountAge;
         const tempVal2 = searchState.settings.smartModeThresholdDays || 3;
@@ -2185,60 +2196,128 @@ function detectRewardsAccountStatusFromHtml(html, rscText = "", finalUrl = "") {
   }
   return "OK";
 }
+function resolveConsistentSearchCounters(earnRsc, vm) {
+  const pcObj = earnRsc ? extractBestPointsCounters(earnRsc) : null;
+  const rscBalMatch = (earnRsc || "").match(/"balance"\s*:\s*(\d+)/);
+  const rscBal = rscBalMatch ? parseInt(rscBalMatch[1], 10) : NaN;
+  const flyBal = Number(vm?.flyoutResult?.userStatus?.availablePoints);
+  const counters = vm?.flyoutResult?.userStatus?.counters || null;
+
+  const domainDesync = Boolean(
+    Number.isFinite(rscBal) &&
+    Number.isFinite(flyBal) &&
+    Math.abs(rscBal - flyBal) > 250
+  );
+
+  if (domainDesync && counters) {
+    const pcAttr = counters.PCSearch?.[0]?.attributes || {};
+    const mobAttr = counters.MobileSearch?.[0]?.attributes || {};
+    const pcDone = parseInt(counters.PCSearch?.[0]?.pointProgress ?? pcAttr.progress, 10) || 0;
+    const pcMax = parseInt(counters.PCSearch?.[0]?.pointProgressMax ?? pcAttr.max, 10) || 0;
+    const mobileDone = parseInt(counters.MobileSearch?.[0]?.pointProgress ?? mobAttr.progress, 10) || 0;
+    const mobileMax = parseInt(counters.MobileSearch?.[0]?.pointProgressMax ?? mobAttr.max, 10) || 0;
+    const todayPoints = parseInt(vm?.flyoutResult?.levelInfoPromotion?.attributes?.todays_points, 10) || 0;
+    console.warn("[SyncGuard] ⚠️ Lệch phiên cookie giữa www.bing.com (balance=" + flyBal + ") và rewards.bing.com (balance=" + rscBal + ") → ưu tiên bộ đếm từ www.bing.com (PC=" + pcDone + "/" + pcMax + ", Mobile=" + mobileDone + "/" + mobileMax + ")!");
+    return {
+      hasCounters: pcMax > 0 || mobileMax > 0,
+      source: "flyout_desync_guard",
+      domainDesync: true,
+      pcObj: null,
+      todayPoints,
+      pcDone,
+      pcMax,
+      mobileDone,
+      mobileMax
+    };
+  }
+
+  if (pcObj) {
+    const todayPoints = parseInt(pcObj.totalPoints, 10) || 0;
+    let pcDone = parseInt(pcObj.pc?.progress, 10) || 0;
+    let pcMax = parseInt(pcObj.pc?.max, 10) || 0;
+    const mobileDone = parseInt(pcObj.mobile?.progress, 10) || 0;
+    const mobileMax = parseInt(pcObj.mobile?.max, 10) || 0;
+    if (pcMax === 0 && mobileMax === 0 && pcObj.bingSearch) {
+      pcDone = parseInt(pcObj.bingSearch.progress, 10) || 0;
+      pcMax = parseInt(pcObj.bingSearch.max, 10) || 0;
+    }
+    return {
+      hasCounters: pcMax > 0 || mobileMax > 0,
+      source: "earn_rsc",
+      domainDesync: false,
+      pcObj,
+      todayPoints,
+      pcDone,
+      pcMax,
+      mobileDone,
+      mobileMax
+    };
+  }
+
+  if (counters) {
+    const pcAttr = counters.PCSearch?.[0]?.attributes || {};
+    const mobAttr = counters.MobileSearch?.[0]?.attributes || {};
+    const todayPoints = parseInt(vm?.flyoutResult?.levelInfoPromotion?.attributes?.todays_points, 10) || 0;
+    const pcDone = parseInt(counters.PCSearch?.[0]?.pointProgress ?? pcAttr.progress, 10) || 0;
+    const pcMax = parseInt(counters.PCSearch?.[0]?.pointProgressMax ?? pcAttr.max, 10) || 0;
+    const mobileDone = parseInt(counters.MobileSearch?.[0]?.pointProgress ?? mobAttr.progress, 10) || 0;
+    const mobileMax = parseInt(counters.MobileSearch?.[0]?.pointProgressMax ?? mobAttr.max, 10) || 0;
+    return {
+      hasCounters: pcMax > 0 || mobileMax > 0,
+      source: "flyout",
+      domainDesync,
+      pcObj: null,
+      todayPoints,
+      pcDone,
+      pcMax,
+      mobileDone,
+      mobileMax
+    };
+  }
+
+  return {
+    hasCounters: false,
+    source: "none",
+    domainDesync,
+    pcObj: null,
+    todayPoints: 0,
+    pcDone: 0,
+    pcMax: 0,
+    mobileDone: 0,
+    mobileMax: 0
+  };
+}
+
 async function scrapeEarnBreakdown(existingTabId) {
   try {
-    const earnRes = await fetch("https://rewards.bing.com/earn", {
-      credentials: "include",
-      cache: "no-store"
-    });
-    if (earnRes.ok) {
-      const earnHtml = await earnRes.text();
-      const rsc = extractRscStreamText(earnHtml);
-      const pcObj = extractJsonAfterKey(rsc, "pointsCounters");
-      if (pcObj) {
-        const todayPoints = parseInt(pcObj.totalPoints) || 0;
-        let pcDone = parseInt(pcObj.pc?.progress) || 0;
-        let pcMax = parseInt(pcObj.pc?.max) || 0;
-        const mobileDone = parseInt(pcObj.mobile?.progress) || 0;
-        const mobileMax = parseInt(pcObj.mobile?.max) || 0;
-        if (pcMax === 0 && mobileMax === 0 && pcObj.bingSearch) {
-          pcDone = parseInt(pcObj.bingSearch.progress) || 0;
-          pcMax = parseInt(pcObj.bingSearch.max) || 0;
+    const [earnSettled, vmSettled] = await Promise.allSettled([
+      fetch("https://rewards.bing.com/earn?_=" + Date.now(), {
+        credentials: "include",
+        cache: "no-store",
+        headers: {
+          "Cache-Control": "no-cache",
+          Pragma: "no-cache"
         }
-        console.log("[BingAutoSearch] 📊 scrapeEarnBreakdown (RSC): Today=" + todayPoints + " | PC=" + pcDone + "/" + pcMax + " | Mobile=" + mobileDone + "/" + mobileMax);
-        return {
-          todayPoints,
-          pcDone,
-          pcMax,
-          mobileDone,
-          mobileMax
-        };
-      }
-    }
-  } catch (err) {
-    console.warn("[BingAutoSearch] scrapeEarnBreakdown RSC error:", err.message);
-  }
-  try {
-    const vm = await fetchFlyoutViewModel();
-    const counters = vm?.flyoutResult?.userStatus?.counters;
-    if (counters) {
-      const pcAttr = counters.PCSearch?.[0]?.attributes || {};
-      const mobAttr = counters.MobileSearch?.[0]?.attributes || {};
-      const todayPoints = parseInt(vm?.flyoutResult?.levelInfoPromotion?.attributes?.todays_points) || 0;
-      const pcDone = parseInt(pcAttr.progress) || 0;
-      const pcMax = parseInt(pcAttr.max) || 0;
-      const mobileDone = parseInt(mobAttr.progress) || 0;
-      const mobileMax = parseInt(mobAttr.max) || 0;
-      console.log("[BingAutoSearch] 📊 scrapeEarnBreakdown (Flyout): Today=" + todayPoints + " | PC=" + pcDone + "/" + pcMax + " | Mobile=" + mobileDone + "/" + mobileMax);
+      }).then(r => (r.ok ? r.text() : "")),
+      fetchFlyoutViewModel()
+    ]);
+    const earnHtml = earnSettled.status === "fulfilled" ? earnSettled.value : "";
+    const vm = vmSettled.status === "fulfilled" ? vmSettled.value : null;
+    const rsc = earnHtml ? extractRscStreamText(earnHtml) : "";
+    const resolved = resolveConsistentSearchCounters(rsc, vm);
+    if (resolved.hasCounters) {
+      console.log("[BingAutoSearch] 📊 scrapeEarnBreakdown (" + resolved.source + "): Today=" + resolved.todayPoints + " | PC=" + resolved.pcDone + "/" + resolved.pcMax + " | Mobile=" + resolved.mobileDone + "/" + resolved.mobileMax);
       return {
-        todayPoints,
-        pcDone,
-        pcMax,
-        mobileDone,
-        mobileMax
+        todayPoints: resolved.todayPoints,
+        pcDone: resolved.pcDone,
+        pcMax: resolved.pcMax,
+        mobileDone: resolved.mobileDone,
+        mobileMax: resolved.mobileMax
       };
     }
-  } catch (err) {}
+  } catch (err) {
+    console.warn("[BingAutoSearch] scrapeEarnBreakdown error:", err.message);
+  }
   try {
     if (existingTabId) {
       try {
@@ -2525,6 +2604,7 @@ async function startSearch(runOptions = {}) {
   searchState.isRunning = true;
   searchState.isSearchOnlyRun = isSearchOnly;
   searchState.activeSearchMode = overrideMode;
+  searchState.sessionMobileTarget = null;
   searchState.searchesAlreadyMaxed = false;
   searchState.abortSignal = false;
   searchState.isDetectingRank = !isSearchOnly && Boolean(searchState.settings.farmMode);
@@ -2883,10 +2963,13 @@ async function startSearch(runOptions = {}) {
         const tempVal4 = Math.ceil(calcVal2 / numVal);
         if (calcVal === 0 && calcVal2 === 0) {
           console.log("[BingAutoSearch] 🎉 Re-check: Đã MAX điểm Search! PC=" + earnBreakdown.pcDone + "/" + earnBreakdown.pcMax + " | Mobile=" + earnBreakdown.mobileDone + "/" + earnBreakdown.mobileMax);
-          searchState.settings.searchCount = 0;
-          searchState.settings.mobileSearchCount = 0;
+          if (searchState.settings.farmMode) {
+            searchState.settings.searchCount = 0;
+            searchState.settings.mobileSearchCount = 0;
+            searchState.settings.searchMode = "desktop";
+          }
           searchState.totalSearches = 0;
-          searchState.settings.searchMode = "desktop";
+          searchState.sessionMobileTarget = 0;
           setTaskStatus("searchpc", "done", "✅ " + earnBreakdown.pcDone + "/" + earnBreakdown.pcMax + "đ", false);
           if (earnBreakdown.mobileMax > 0) {
             setTaskStatus("searchmobile", "done", "✅ " + earnBreakdown.mobileDone + "/" + earnBreakdown.mobileMax + "đ", false);
@@ -2898,15 +2981,15 @@ async function startSearch(runOptions = {}) {
         const tempVal6 = searchState.settings.mobileSearchCount;
         if (tempVal3 > tempVal5 || tempVal4 > tempVal6) {
           console.log("[BingAutoSearch] 🆙 Level-up detected! Quota cũ: PC=" + tempVal5 + " Mobile=" + tempVal6 + " → mới: PC=" + tempVal3 + " Mobile=" + tempVal4);
-          searchState.settings.searchCount = tempVal3;
-          searchState.settings.mobileSearchCount = tempVal4;
           searchState.totalSearches = tempVal3 > 0 ? tempVal3 : tempVal4;
-          if (tempVal3 > 0 && tempVal4 > 0) {
-            searchState.settings.searchMode = "both";
-          } else if (tempVal3 > 0) {
-            searchState.settings.searchMode = "desktop";
-          } else {
-            searchState.settings.searchMode = "mobile";
+          searchState.sessionMobileTarget = tempVal4;
+          const nextMode = tempVal3 > 0 && tempVal4 > 0 ? "both" : (tempVal3 > 0 ? "desktop" : "mobile");
+          searchState.activeSearchMode = nextMode;
+          if (searchState.settings.farmMode) {
+            searchState.settings.searchCount = tempVal3;
+            searchState.settings.mobileSearchCount = tempVal4;
+            searchState.settings.searchMode = nextMode;
+            await saveSettings();
           }
           if (searchState.settings.smartMode) {
             const tempVal7 = _cachedAccountAge;
@@ -2917,21 +3000,30 @@ async function startSearch(runOptions = {}) {
               console.log("[SmartMode] 🎲 Re-cap sau level-up: " + searchState.totalSearches + "/" + tempVal3);
             }
           }
-          await saveSettings();
           broadcastStatus();
         } else if (tempVal3 < tempVal5 || tempVal4 < tempVal6) {
-          console.log("[BingAutoSearch] 📉 Re-check: Quota giảm PC=" + tempVal5 + "→" + tempVal3 + " Mobile=" + tempVal6 + "→" + tempVal4);
-          searchState.settings.searchCount = tempVal3;
-          searchState.settings.mobileSearchCount = tempVal4;
+          console.log("[BingAutoSearch] 📉 Re-check: Chạy bù phần còn thiếu phiên này PC=" + tempVal5 + "→" + tempVal3 + " Mobile=" + tempVal6 + "→" + tempVal4 + " (giữ nguyên cấu hình gốc)");
           searchState.totalSearches = tempVal3 > 0 ? tempVal3 : tempVal4;
-          if (tempVal3 > 0 && tempVal4 > 0) {
-            searchState.settings.searchMode = "both";
-          } else if (tempVal3 > 0) {
-            searchState.settings.searchMode = "desktop";
-          } else if (tempVal4 > 0) {
-            searchState.settings.searchMode = "mobile";
+          searchState.sessionMobileTarget = tempVal4;
+          if (tempVal3 === 0 && earnBreakdown.pcMax > 0) {
+            setTaskStatus("searchpc", "done", "✅ " + earnBreakdown.pcDone + "/" + earnBreakdown.pcMax + "đ", false);
           }
-          await saveSettings();
+          if (tempVal4 === 0 && earnBreakdown.mobileMax > 0) {
+            setTaskStatus("searchmobile", "done", "✅ " + earnBreakdown.mobileDone + "/" + earnBreakdown.mobileMax + "đ", false);
+          }
+          if (tempVal3 > 0 && tempVal4 > 0) {
+            searchState.activeSearchMode = "both";
+          } else if (tempVal3 > 0) {
+            searchState.activeSearchMode = "desktop";
+          } else if (tempVal4 > 0) {
+            searchState.activeSearchMode = "mobile";
+          }
+          if (searchState.settings.farmMode) {
+            searchState.settings.searchCount = tempVal3;
+            searchState.settings.mobileSearchCount = tempVal4;
+            searchState.settings.searchMode = searchState.activeSearchMode || searchState.settings.searchMode;
+            await saveSettings();
+          }
           broadcastStatus();
         } else {
           console.log("[BingAutoSearch] ✅ Quota không đổi (PC=" + tempVal5 + " Mobile=" + tempVal6 + ")");
@@ -3836,6 +3928,7 @@ async function stopSearch(isCompleted = false, hasError = false) {
   searchState.isRunning = false;
   searchState.isSearchOnlyRun = false;
   searchState.activeSearchMode = null;
+  searchState.sessionMobileTarget = null;
   searchState.lastStatusText = "";
   searchState.abortSignal = !isCompleted;
   searchState.pendingKeyword = null;
@@ -8907,17 +9000,14 @@ async function fetchRewardsQuickOverview(force = false) {
     // Tự động phát hiện đổi tài khoản hoặc sang chu kỳ ngày mới để xóa trạng thái cũ
     syncAccountAndCycleContext(vm, earnRsc);
 
-    // 1. Search PC & Search Mobile (luôn ghi đè theo dữ liệu thực tế trên server)
-    const pcObj = earnRsc ? extractBestPointsCounters(earnRsc) : null;
-    if (pcObj) {
-      let pcDone = parseInt(pcObj.pc?.progress) || 0;
-      let pcMax = parseInt(pcObj.pc?.max) || 0;
-      const mobileDone = parseInt(pcObj.mobile?.progress) || 0;
-      const mobileMax = parseInt(pcObj.mobile?.max) || 0;
-      if (pcMax === 0 && mobileMax === 0 && pcObj.bingSearch) {
-        pcDone = parseInt(pcObj.bingSearch.progress) || 0;
-        pcMax = parseInt(pcObj.bingSearch.max) || 0;
-      }
+    // 1. Search PC & Search Mobile (đối chiếu chéo www.bing.com và rewards.bing.com để chống nhiễm điểm từ phiên cũ)
+    const resolvedCounters = resolveConsistentSearchCounters(earnRsc, vm);
+    const pcObj = resolvedCounters.pcObj;
+    if (resolvedCounters.hasCounters) {
+      const pcDone = resolvedCounters.pcDone;
+      const pcMax = resolvedCounters.pcMax;
+      const mobileDone = resolvedCounters.mobileDone;
+      const mobileMax = resolvedCounters.mobileMax;
       if (pcMax > 0 && searchState.taskStatuses.searchpc?.state !== "running") {
         recordTaskPoints("searchpc", { points: pcDone, maxPoints: pcMax });
         if (pcDone >= pcMax) {
@@ -9573,7 +9663,10 @@ async function fetchFullDoneSummary(force = false) {
   let levelName = "";
   let officialTodayPoints = 0;
 
-  const uiStatus = userInfo?.dashboard?.userStatus;
+  const resolvedDoneCounters = resolveConsistentSearchCounters(combinedRsc, vm);
+  const isCrossDomainDesync = Boolean(resolvedDoneCounters.domainDesync);
+
+  const uiStatus = !isCrossDomainDesync ? userInfo?.dashboard?.userStatus : null;
   if (uiStatus) {
     if (Number.isFinite(Number(uiStatus.availablePoints))) {
       availablePoints = Number(uiStatus.availablePoints);
@@ -9586,7 +9679,7 @@ async function fetchFullDoneSummary(force = false) {
     if (uiDaily > officialTodayPoints) officialTodayPoints = uiDaily;
   }
 
-  const rscBalMatch = combinedRsc.match(/"balance"\s*:\s*(\d+)/);
+  const rscBalMatch = !isCrossDomainDesync ? combinedRsc.match(/"balance"\s*:\s*(\d+)/) : null;
   if (rscBalMatch) {
     const rBal = parseInt(rscBalMatch[1], 10);
     if (Number.isFinite(rBal) && (availablePoints === null || rBal > availablePoints)) {
@@ -9612,30 +9705,21 @@ async function fetchFullDoneSummary(force = false) {
     if (availablePoints === null || iBal > availablePoints) availablePoints = iBal;
   }
 
-  // 2. Search PC & Search Mobile exact points
+  // 2. Search PC & Search Mobile exact points (có khóa đối chiếu chéo www.bing.com vs rewards.bing.com)
   let pcDone = ledger.searchpc?.points || 0;
   let pcMax = ledger.searchpc?.maxPoints || 90;
   let mobDone = ledger.searchmobile?.points || 0;
   let mobMax = ledger.searchmobile?.maxPoints || 60;
 
-  const pcObj = combinedRsc ? extractBestPointsCounters(combinedRsc) : null;
-  if (pcObj) {
-    const rToday = parseInt(pcObj.totalPoints, 10) || 0;
-    if (rToday > officialTodayPoints) officialTodayPoints = rToday;
-    pcDone = parseInt(pcObj.pc?.progress, 10) || 0;
-    pcMax = parseInt(pcObj.pc?.max, 10) || 0;
-    mobDone = parseInt(pcObj.mobile?.progress, 10) || 0;
-    mobMax = parseInt(pcObj.mobile?.max, 10) || 0;
-    if (pcMax === 0 && mobMax === 0 && pcObj.bingSearch) {
-      pcDone = parseInt(pcObj.bingSearch.progress, 10) || 0;
-      pcMax = parseInt(pcObj.bingSearch.max, 10) || 0;
+  const pcObj = resolvedDoneCounters.pcObj;
+  if (resolvedDoneCounters.hasCounters) {
+    if (resolvedDoneCounters.todayPoints > officialTodayPoints) {
+      officialTodayPoints = resolvedDoneCounters.todayPoints;
     }
-  } else if (vm?.flyoutResult?.userStatus?.counters) {
-    const cnt = vm.flyoutResult.userStatus.counters;
-    pcDone = parseInt(cnt.PCSearch?.[0]?.attributes?.progress, 10) || pcDone;
-    pcMax = parseInt(cnt.PCSearch?.[0]?.attributes?.max, 10) || pcMax;
-    mobDone = parseInt(cnt.MobileSearch?.[0]?.attributes?.progress, 10) || mobDone;
-    mobMax = parseInt(cnt.MobileSearch?.[0]?.attributes?.max, 10) || mobMax;
+    pcDone = resolvedDoneCounters.pcDone;
+    pcMax = resolvedDoneCounters.pcMax;
+    mobDone = resolvedDoneCounters.mobileDone;
+    mobMax = resolvedDoneCounters.mobileMax;
   }
 
   // 3. Read to Earn (SAAndroid)
