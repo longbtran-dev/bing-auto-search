@@ -1097,8 +1097,42 @@ async function performSearch() {
   }
   const effectiveSearchMode = searchState.activeSearchMode || searchState.settings.searchMode;
   if (searchState.currentSearch >= searchState.totalSearches) {
-    if (effectiveSearchMode === "both" && searchState.currentPhase === "desktop") {
-      setTaskStatus("searchpc", "done", "✅ Xong PC", false);
+    if (searchState._pendingCatchUpMobileCount > 0 && searchState.currentPhase === "desktop") {
+      const mobCatchUpCount = searchState._pendingCatchUpMobileCount;
+      searchState._pendingCatchUpMobileCount = 0;
+      setTaskStatus("searchpc", "done", "✅ Đã bù đủ PC", false);
+      searchState.currentPhase = "mobile";
+      searchState.currentSearch = 0;
+      searchState.totalSearches = mobCatchUpCount;
+      searchState.pendingKeyword = null;
+      searchState.lastStatusText = "📱 Chuyển sang chạy bù Search Mobile (" + mobCatchUpCount + " lượt)...";
+      await clearBingSession();
+      await enableMobileUA();
+      await delay(4000);
+      broadcastStatus();
+      const loginStatus = await checkBingLogin();
+      if (loginStatus === "ABUSE_LOCKED" || loginStatus === "NOT_LOGGED_IN") {
+        broadcastError(loginStatus === "ABUSE_LOCKED" ? "⚠️ Tài khoản bị khóa Abuse!" : "⚠️ Chưa đăng nhập!");
+        stopSearch(false, true);
+        return;
+      }
+      if (!loginStatus) {
+        return;
+      }
+      try {
+        const createdTab = await chrome.tabs.create({
+          url: "https://www.bing.com/fd/auth/signin?action=interactive&provider=windows_live_id&return_url=https%3A%2F%2Fwww.bing.com%2F&device=mobile",
+          active: false
+        });
+        await waitForTabLoad(createdTab.id);
+        await delay(4000);
+        await chrome.tabs.remove(createdTab.id).catch(() => {});
+      } catch (err) {}
+      setTimeout(() => performSearch(), 1000);
+      return;
+    }
+    if (effectiveSearchMode === "both" && searchState.currentPhase === "desktop" && !searchState._catchUpPassDone) {
+      setTaskStatus("searchpc", "done", "✅ Xong lượt PC", false);
       searchState.currentPhase = "mobile";
       searchState.currentSearch = 0;
       searchState.totalSearches = searchState.sessionMobileTarget !== null
@@ -1149,6 +1183,16 @@ async function performSearch() {
       }
       setTimeout(() => performSearch(), 1000);
       return;
+    }
+    if (!searchState._catchUpPassDone && !searchState.abortSignal) {
+      searchState._catchUpPassDone = true;
+      const sweepRes = await executeEndOfRunCatchUpSweep({
+        wasSearchOnly: searchState.isSearchOnlyRun,
+        effectiveMode: effectiveSearchMode
+      });
+      if (sweepRes?.startedExtraSearches) {
+        return;
+      }
     }
     stopSearch(true);
     return;
@@ -2297,14 +2341,28 @@ function resolveConsistentSearchCounters(earnRsc, vm) {
   }
 
   if (pcObj) {
-    const todayPoints = parseInt(pcObj.totalPoints, 10) || 0;
+    let todayPoints = parseInt(pcObj.totalPoints, 10) || 0;
     let pcDone = parseInt(pcObj.pc?.progress, 10) || 0;
     let pcMax = parseInt(pcObj.pc?.max, 10) || 0;
-    const mobileDone = parseInt(pcObj.mobile?.progress, 10) || 0;
-    const mobileMax = parseInt(pcObj.mobile?.max, 10) || 0;
+    let mobileDone = parseInt(pcObj.mobile?.progress, 10) || 0;
+    let mobileMax = parseInt(pcObj.mobile?.max, 10) || 0;
     if (pcMax === 0 && mobileMax === 0 && pcObj.bingSearch) {
       pcDone = parseInt(pcObj.bingSearch.progress, 10) || 0;
       pcMax = parseInt(pcObj.bingSearch.max, 10) || 0;
+    }
+    if (counters) {
+      const pcAttr = counters.PCSearch?.[0]?.attributes || {};
+      const mobAttr = counters.MobileSearch?.[0]?.attributes || {};
+      const flyPcDone = parseInt(counters.PCSearch?.[0]?.pointProgress ?? pcAttr.progress, 10) || 0;
+      const flyPcMax = parseInt(counters.PCSearch?.[0]?.pointProgressMax ?? pcAttr.max, 10) || 0;
+      const flyMobDone = parseInt(counters.MobileSearch?.[0]?.pointProgress ?? mobAttr.progress, 10) || 0;
+      const flyMobMax = parseInt(counters.MobileSearch?.[0]?.pointProgressMax ?? mobAttr.max, 10) || 0;
+      const flyToday = parseInt(vm?.flyoutResult?.levelInfoPromotion?.attributes?.todays_points, 10) || 0;
+      if (flyPcMax > 0) pcMax = Math.max(pcMax, flyPcMax);
+      if (flyMobMax > 0) mobileMax = Math.max(mobileMax, flyMobMax);
+      if (flyPcDone > pcDone) pcDone = pcMax > 0 ? Math.min(pcMax, flyPcDone) : flyPcDone;
+      if (flyMobDone > mobileDone) mobileDone = mobileMax > 0 ? Math.min(mobileMax, flyMobDone) : flyMobDone;
+      if (flyToday > todayPoints) todayPoints = flyToday;
     }
     return {
       hasCounters: pcMax > 0 || mobileMax > 0,
@@ -2665,20 +2723,48 @@ async function startSearch(runOptions = {}) {
     return;
   }
   const isSearchOnly = Boolean(runOptions.searchOnly);
+  const isCatchUpOnly = Boolean(runOptions.catchUpOnly);
   const overrideMode = runOptions.overrideMode || null;
   searchState.isRunning = true;
   searchState.isSearchOnlyRun = isSearchOnly;
   searchState.activeSearchMode = overrideMode;
   searchState.sessionMobileTarget = null;
   searchState.searchesAlreadyMaxed = false;
+  searchState._catchUpPassDone = false;
+  searchState._pendingCatchUpMobileCount = 0;
+  searchState._suppressDoneTabOnce = Boolean(runOptions.silentDoneTab);
+  searchState.catchUpFixedCount = 0;
+  searchState.catchUpFixedLabels = [];
   searchState.abortSignal = false;
-  searchState.isDetectingRank = !isSearchOnly && Boolean(searchState.settings.farmMode);
-  searchState.lastStatusText = isSearchOnly
-    ? (overrideMode === "mobile" ? "📱 Đang chuẩn bị Search Mobile..." : "💻 Đang chuẩn bị Search PC...")
-    : "🚀 Đang khởi động phiên chạy...";
+  searchState.isDetectingRank = !isSearchOnly && !isCatchUpOnly && Boolean(searchState.settings.farmMode);
+  searchState.lastStatusText = isCatchUpOnly
+    ? "🔍 Đang quét lại toàn bộ mục còn sót để chạy bù..."
+    : (isSearchOnly
+        ? (overrideMode === "mobile" ? "📱 Đang chuẩn bị Search Mobile..." : "💻 Đang chuẩn bị Search PC...")
+        : "🚀 Đang khởi động phiên chạy...");
   broadcastStatus();
   if (!searchState.settings.keywordLang) {
     await loadSettings();
+  }
+  if (isCatchUpOnly) {
+    searchState._catchUpPassDone = true;
+    searchState.startTime = Date.now();
+    searchState.completedTotal = 0;
+    searchState.currentSearch = 0;
+    searchState.totalSearches = 0;
+    searchState.pendingKeyword = null;
+    startKeepAlive();
+    broadcastStatus();
+    const sweepRes = await executeEndOfRunCatchUpSweep({
+      wasSearchOnly: false,
+      effectiveMode: searchState.settings.searchMode || "both",
+      forceAllTasks: true
+    });
+    if (sweepRes?.startedExtraSearches) {
+      return;
+    }
+    await stopSearch(true);
+    return;
   }
   if (!isSearchOnly && searchState.settings.farmMode) {
     try {
@@ -2721,8 +2807,8 @@ async function startSearch(runOptions = {}) {
       searchState.settings.searchCount = 0;
       searchState.settings.mobileSearchCount = 0;
       searchState.searchesAlreadyMaxed = true;
-      setTaskStatus("searchpc", "done", "✅ Đã đủ điểm", false);
-      setTaskStatus("searchmobile", "done", "✅ Đã đủ điểm", false);
+      setTaskStatus("searchpc", "done", "✅ Đã đủ lượt", false);
+      setTaskStatus("searchmobile", "done", "✅ Đã đủ lượt", false);
     }
     if (tempVal === "ABUSE_LOCKED") {
       console.log("[BingAutoSearch] 🔒 Tự động tạm dừng vì phát hiện Abuse Lock.");
@@ -2878,8 +2964,7 @@ async function startSearch(runOptions = {}) {
       return;
     }
     const dsClicked = dsRes?.clicked || 0;
-    const dsPts = dsRes?.earnedPoints || 0;
-    setTaskStatus("dailyset", "done", dsPts > 0 ? "✅ +" + dsPts + "đ" : dsClicked > 0 ? "✅ Xong " + dsClicked + " thẻ" : "✅ Đã xong");
+    setTaskStatus("dailyset", "done", dsClicked > 0 ? "✅ Xong " + dsClicked + " thẻ" : "✅ Đã xong");
   }
 
   if (!isSearchOnly && searchState.settings.autoQuest !== false) {
@@ -2983,8 +3068,7 @@ async function startSearch(runOptions = {}) {
           await injectToast(toastTabId, "📅 Đang Check-In...", 5000);
           const ciRes = await doDailyCheckInAPI(tempVal3);
           if (ciRes?.success) {
-            const ciDisplayPts = ciRes.earnedPoints > 0 ? ciRes.earnedPoints : (ciRes.knownTodayPoints || 0);
-            setTaskStatus("checkin", "done", ciDisplayPts > 0 ? "✅ +" + ciDisplayPts + "đ" : "✅ Đã điểm danh");
+            setTaskStatus("checkin", "done", "✅ Đã điểm danh");
           } else if (!searchState.abortSignal) {
             setTaskStatus("checkin", "error", "❌ Lỗi Check-In");
           }
@@ -2992,10 +3076,11 @@ async function startSearch(runOptions = {}) {
         if (tempVal4.enableReadToEarn !== false && !tempVal6 && !searchState.abortSignal) {
           searchState.currentPhase = "readtoearn";
           setTaskStatus("readtoearn", "running", "⏳ Đang đọc báo...");
-          await injectToast(toastTabId, "📰 Đang đọc báo kiếm điểm... (7-15s/bài)", 0);
+          await injectToast(toastTabId, "📰 Đang đọc báo (10 bài)...", 0);
           const rteRes = await doReadToEarnAPI(tempVal3, toastTabId);
           if (rteRes?.success) {
-            setTaskStatus("readtoearn", "done", rteRes.earnedPoints > 0 ? "✅ +" + rteRes.earnedPoints + "đ" : "✅ Đã đọc đủ");
+            const maxArt = Math.max(1, Math.round((rteRes.pointMax || 30) / 3));
+            setTaskStatus("readtoearn", "done", "✅ Đủ " + maxArt + "/" + maxArt + " bài");
           } else if (!searchState.abortSignal) {
             setTaskStatus("readtoearn", "error", "❌ Lỗi bài " + ((rteRes?.articlesRead || 0) + 1));
           }
@@ -3033,7 +3118,7 @@ async function startSearch(runOptions = {}) {
         const tempVal3 = Math.ceil(calcVal / numVal);
         const tempVal4 = Math.ceil(calcVal2 / numVal);
         if (calcVal === 0 && calcVal2 === 0) {
-          console.log("[BingAutoSearch] 🎉 Re-check: Đã MAX điểm Search! PC=" + earnBreakdown.pcDone + "/" + earnBreakdown.pcMax + " | Mobile=" + earnBreakdown.mobileDone + "/" + earnBreakdown.mobileMax);
+          console.log("[BingAutoSearch] 🎉 Re-check: Đã đủ 100% lượt Search!");
           if (searchState.settings.farmMode) {
             searchState.settings.searchCount = 0;
             searchState.settings.mobileSearchCount = 0;
@@ -3041,9 +3126,21 @@ async function startSearch(runOptions = {}) {
           }
           searchState.totalSearches = 0;
           searchState.sessionMobileTarget = 0;
-          setTaskStatus("searchpc", "done", "✅ " + earnBreakdown.pcDone + "/" + earnBreakdown.pcMax + "đ", false);
+          const pcTotalTurns = Math.max(1, Math.round(earnBreakdown.pcMax / 3));
+          setTaskStatus("searchpc", "done", "✅ Đủ " + pcTotalTurns + "/" + pcTotalTurns + " lượt", false);
           if (earnBreakdown.mobileMax > 0) {
-            setTaskStatus("searchmobile", "done", "✅ " + earnBreakdown.mobileDone + "/" + earnBreakdown.mobileMax + "đ", false);
+            const mobTotalTurns = Math.max(1, Math.round(earnBreakdown.mobileMax / 3));
+            setTaskStatus("searchmobile", "done", "✅ Đủ " + mobTotalTurns + "/" + mobTotalTurns + " lượt", false);
+          }
+          if (!searchState._catchUpPassDone && !searchState.abortSignal) {
+            searchState._catchUpPassDone = true;
+            const cu = await executeEndOfRunCatchUpSweep({
+              wasSearchOnly: isSearchOnly,
+              effectiveMode: searchState.activeSearchMode || searchState.settings.searchMode
+            });
+            if (cu?.startedExtraSearches) {
+              return;
+            }
           }
           await stopSearch(true);
           return;
@@ -3077,10 +3174,12 @@ async function startSearch(runOptions = {}) {
           searchState.totalSearches = tempVal3 > 0 ? tempVal3 : tempVal4;
           searchState.sessionMobileTarget = tempVal4;
           if (tempVal3 === 0 && earnBreakdown.pcMax > 0) {
-            setTaskStatus("searchpc", "done", "✅ " + earnBreakdown.pcDone + "/" + earnBreakdown.pcMax + "đ", false);
+            const pcTotalTurns = Math.max(1, Math.round(earnBreakdown.pcMax / 3));
+            setTaskStatus("searchpc", "done", "✅ Đủ " + pcTotalTurns + "/" + pcTotalTurns + " lượt", false);
           }
           if (tempVal4 === 0 && earnBreakdown.mobileMax > 0) {
-            setTaskStatus("searchmobile", "done", "✅ " + earnBreakdown.mobileDone + "/" + earnBreakdown.mobileMax + "đ", false);
+            const mobTotalTurns = Math.max(1, Math.round(earnBreakdown.mobileMax / 3));
+            setTaskStatus("searchmobile", "done", "✅ Đủ " + mobTotalTurns + "/" + mobTotalTurns + " lượt", false);
           }
           if (tempVal3 > 0 && tempVal4 > 0) {
             searchState.activeSearchMode = "both";
@@ -3105,7 +3204,17 @@ async function startSearch(runOptions = {}) {
     }
   }
   if (searchState.totalSearches === 0) {
-    console.log("[BingAutoSearch] 🎉 Không còn lượt tìm kiếm nào cần chạy (0 lượt)! Hoàn tất phiên.");
+    console.log("[BingAutoSearch] 🎉 Không còn lượt tìm kiếm nào cần chạy (0 lượt)! Quét kiểm tra lần cuối...");
+    if (!searchState._catchUpPassDone && !searchState.abortSignal) {
+      searchState._catchUpPassDone = true;
+      const cu = await executeEndOfRunCatchUpSweep({
+        wasSearchOnly: isSearchOnly,
+        effectiveMode: searchState.activeSearchMode || searchState.settings.searchMode
+      });
+      if (cu?.startedExtraSearches) {
+        return;
+      }
+    }
     await stopSearch(true);
     return;
   }
@@ -3992,6 +4101,228 @@ async function detectCouponsViaRsc(initialRsc = "", existingRewardsTabId = null)
   return "Không có";
 }
 
+async function executeEndOfRunCatchUpSweep({ wasSearchOnly = false, effectiveMode = "both", forceAllTasks = false } = {}) {
+  if (searchState.abortSignal) {
+    return { startedExtraSearches: false, fixedCount: 0 };
+  }
+  console.log("[CatchUpSweep] 🔍 Bắt đầu quét lại toàn bộ 10 mục để phát hiện & chạy bù mục còn sót...");
+  await disableMobileUA().catch(() => {});
+  searchState.currentPhase = "audit";
+  searchState.lastStatusText = "🔍 Đang quét kiểm tra lại các mục còn sót...";
+  broadcastStatus();
+  await delay(2200);
+  if (searchState.abortSignal) {
+    return { startedExtraSearches: false, fixedCount: 0 };
+  }
+
+  let auditSummary = null;
+  try {
+    auditSummary = await fetchFullDoneSummary(false);
+  } catch (err) {
+    console.warn("[CatchUpSweep] ⚠️ Lỗi đọc audit summary:", err.message);
+  }
+
+  const byKey = new Map();
+  if (Array.isArray(auditSummary?.features)) {
+    for (const f of auditSummary.features) {
+      if (f?.key) byKey.set(f.key, f);
+    }
+  }
+
+  if (!wasSearchOnly && !searchState.abortSignal && byKey.size > 0) {
+    const fStreakPerk = byKey.get("streakperk");
+    if ((forceAllTasks || searchState.settings.autoStreakPerk !== false) && fStreakPerk?.hasPendingPerk && !searchState.abortSignal) {
+      try {
+        searchState.currentPhase = "streakperk";
+        searchState.lastStatusText = "⚡ Chạy bù: Kích hoạt Perk nhân điểm Search...";
+        broadcastStatus();
+        await doStreakProtectionAndPerkTask();
+        searchState.catchUpFixedCount = (searchState.catchUpFixedCount || 0) + 1;
+        searchState.catchUpFixedLabels = [...(searchState.catchUpFixedLabels || []), "Streak & Perk"];
+      } catch (e) {}
+    }
+
+    const fDs = byKey.get("dailyset");
+    if ((forceAllTasks || searchState.settings.autoDailySet !== false) && fDs && fDs.state !== "done" && !searchState.abortSignal) {
+      try {
+        console.log("[CatchUpSweep] 🔄 Phát hiện Daily Set / Thẻ ngày còn sót → chạy bù...");
+        searchState.currentPhase = "dailyset";
+        searchState.lastStatusText = "🎁 Chạy bù: Hoàn tất thẻ Daily Set còn sót...";
+        setTaskStatus("dailyset", "running", "⏳ Đang chạy bù...");
+        const dsRes = await doDailySet(true, { includeQuests: false });
+        if ((typeof dsRes === "string" ? dsRes : dsRes?.status) === "OK") {
+          setTaskStatus("dailyset", "done", "✅ Đã chạy bù xong");
+          searchState.catchUpFixedCount = (searchState.catchUpFixedCount || 0) + 1;
+          searchState.catchUpFixedLabels = [...(searchState.catchUpFixedLabels || []), "Daily Set"];
+        }
+      } catch (e) {}
+    }
+
+    const fEx = byKey.get("explore");
+    if ((forceAllTasks || searchState.settings.autoExploreBing !== false) && fEx && fEx.state !== "done" && !searchState.abortSignal) {
+      try {
+        console.log("[CatchUpSweep] 🔄 Phát hiện Explore on Bing còn sót → chạy bù...");
+        searchState.currentPhase = "explore";
+        searchState.lastStatusText = "🧭 Chạy bù: Hoàn tất thẻ Explore on Bing còn sót...";
+        setTaskStatus("explore", "running", "⏳ Đang chạy bù...");
+        const exRes = await doExploreOnBingTask({ keepTabOpen: true });
+        if (exRes?.status === "OK") {
+          setTaskStatus("explore", "done", exRes.summaryText || "✅ Đã xong");
+          searchState.catchUpFixedCount = (searchState.catchUpFixedCount || 0) + 1;
+          searchState.catchUpFixedLabels = [...(searchState.catchUpFixedLabels || []), "Explore Bing"];
+        }
+      } catch (e) {}
+    }
+
+    const fVs = byKey.get("visualsearch");
+    if ((forceAllTasks || searchState.settings.autoVisualSearch !== false) && fVs && fVs.state !== "done" && fVs.isEnabled !== false && !searchState.abortSignal) {
+      try {
+        console.log("[CatchUpSweep] 🔄 Phát hiện Visual Search chưa xong (0/1) → chạy bù...");
+        searchState.currentPhase = "visualsearch";
+        searchState.lastStatusText = "📷 Chạy bù: Visual Search còn sót...";
+        setTaskStatus("visualsearch", "running", "⏳ Đang chạy bù...");
+        const vsRes = await doVisualSearch({ keepTabOpen: false, force: true, bothModes: true });
+        searchState.visualSearchStatus = vsRes;
+        if (vsRes?.afterStatus?.isCurrentDayCompleted || vsRes?.skippedBecauseCompleted) {
+          searchState.visualSearchIncomplete = false;
+          setTaskStatus("visualsearch", "done", "✅ Ngày " + (vsRes.afterStatus?.currentDay || 1) + "/7");
+          searchState.catchUpFixedCount = (searchState.catchUpFixedCount || 0) + 1;
+          searchState.catchUpFixedLabels = [...(searchState.catchUpFixedLabels || []), "Visual Search"];
+        }
+      } catch (e) {}
+    }
+
+    const fCi = byKey.get("checkin");
+    const fRte = byKey.get("readtoearn");
+    const needCi = (forceAllTasks || searchState.settings.enableCheckIn !== false) && fCi && fCi.state !== "done";
+    const needRte = (forceAllTasks || searchState.settings.enableReadToEarn !== false) && fRte && fRte.state !== "done";
+    if ((needCi || needRte) && !searchState.abortSignal) {
+      try {
+        const tok = await getValidRewardsAccessToken(false);
+        if (tok) {
+          const ageDays = await getAccountAge(tok, _lastKnownEmail);
+          const smartBlocked = !forceAllTasks && searchState.settings.smartMode && ageDays < (searchState.settings.smartModeThresholdDays || 3);
+          const toastTabId = await findToastTab();
+          if (needCi && !smartBlocked && !searchState.abortSignal) {
+            console.log("[CatchUpSweep] 🔄 Phát hiện Check-In chưa nhận → chạy bù...");
+            searchState.currentPhase = "checkin";
+            searchState.lastStatusText = "📅 Chạy bù: Điểm danh App còn sót...";
+            setTaskStatus("checkin", "running", "⏳ Đang chạy bù...");
+            const ciRes = await doDailyCheckInAPI(tok);
+            if (ciRes?.success) {
+              setTaskStatus("checkin", "done", "✅ Đã điểm danh");
+              searchState.catchUpFixedCount = (searchState.catchUpFixedCount || 0) + 1;
+              searchState.catchUpFixedLabels = [...(searchState.catchUpFixedLabels || []), "Check-In"];
+            }
+          }
+          if (needRte && !smartBlocked && !searchState.abortSignal) {
+            console.log("[CatchUpSweep] 🔄 Phát hiện Đọc báo chưa đủ bài → đọc bù bài còn thiếu...");
+            searchState.currentPhase = "readtoearn";
+            searchState.lastStatusText = "📰 Chạy bù: Đọc nốt các bài báo còn thiếu...";
+            setTaskStatus("readtoearn", "running", "⏳ Đang đọc bù...");
+            const rteRes = await doReadToEarnAPI(tok, toastTabId);
+            if (rteRes?.success) {
+              const maxArt = Math.max(1, Math.round((rteRes.pointMax || 30) / 3));
+              setTaskStatus("readtoearn", "done", "✅ Đủ " + maxArt + "/" + maxArt + " bài");
+              searchState.catchUpFixedCount = (searchState.catchUpFixedCount || 0) + 1;
+              searchState.catchUpFixedLabels = [...(searchState.catchUpFixedLabels || []), "Đọc báo"];
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    const fClaim = byKey.get("claim");
+    if (fClaim && fClaim.state === "warn" && !searchState.abortSignal) {
+      try {
+        searchState.currentPhase = "claim";
+        searchState.lastStatusText = "💰 Chạy bù: Nhận thưởng chờ Claim...";
+        broadcastStatus();
+        const clRes = await autoClaimBonusPoints(null);
+        if (clRes?.claimed || clRes?.points === 0) {
+          setTaskStatus("claim", "done", "✅ Đã nhận hết", false);
+          searchState.catchUpFixedCount = (searchState.catchUpFixedCount || 0) + 1;
+          searchState.catchUpFixedLabels = [...(searchState.catchUpFixedLabels || []), "Claim thưởng"];
+        }
+      } catch (e) {}
+    }
+  }
+
+  // Kiểm tra thiếu hụt lượt Search PC & Search Mobile và tự động chạy bù cho đủ hạn mức
+  const isSmartYoung = !forceAllTasks && searchState.settings.smartMode && _cachedAccountAge !== null && _cachedAccountAge < (searchState.settings.smartModeThresholdDays || 3);
+  if (!isSmartYoung && !searchState.abortSignal) {
+    try {
+      const eb = await scrapeEarnBreakdown(null);
+      if (eb && (eb.pcMax > 0 || eb.mobileMax > 0)) {
+        const wantsPc = forceAllTasks ? eb.pcMax > 0 : (effectiveMode === "desktop" || effectiveMode === "both");
+        const wantsMob = forceAllTasks ? eb.mobileMax > 0 : (effectiveMode === "mobile" || effectiveMode === "both");
+        const missingPc = wantsPc && eb.pcMax > 0 && eb.pcDone < eb.pcMax
+          ? Math.min(35, Math.max(1, Math.ceil((eb.pcMax - eb.pcDone) / 3)))
+          : 0;
+        const missingMob = wantsMob && eb.mobileMax > 0 && eb.mobileDone < eb.mobileMax
+          ? Math.min(25, Math.max(1, Math.ceil((eb.mobileMax - eb.mobileDone) / 3)))
+          : 0;
+
+        if (missingPc > 0) {
+          console.log("[CatchUpSweep] 💻 Phát hiện Search PC còn thiếu " + missingPc + " lượt → tự động chạy bù!");
+          searchState.catchUpFixedCount = (searchState.catchUpFixedCount || 0) + 1;
+          searchState.catchUpFixedLabels = [...(searchState.catchUpFixedLabels || []), "Search PC (" + missingPc + " lượt)"];
+          if (missingMob > 0) {
+            searchState._pendingCatchUpMobileCount = missingMob;
+            searchState.catchUpFixedCount = (searchState.catchUpFixedCount || 0) + 1;
+            searchState.catchUpFixedLabels = [...(searchState.catchUpFixedLabels || []), "Search Mobile (" + missingMob + " lượt)"];
+          }
+          searchState.activeSearchMode = missingMob > 0 ? "both" : "desktop";
+          searchState.currentPhase = "desktop";
+          searchState.currentSearch = 0;
+          searchState.totalSearches = missingPc;
+          searchState.pendingKeyword = null;
+          searchState.lastStatusText = "💻 Chạy bù Search PC (" + missingPc + " lượt còn thiếu)...";
+          await disableMobileUA().catch(() => {});
+          broadcastStatus();
+          setTimeout(() => performSearch(), 900);
+          return { startedExtraSearches: true, fixedCount: searchState.catchUpFixedCount };
+        }
+
+        if (missingMob > 0) {
+          console.log("[CatchUpSweep] 📱 Phát hiện Search Mobile còn thiếu " + missingMob + " lượt → tự động chạy bù!");
+          searchState.catchUpFixedCount = (searchState.catchUpFixedCount || 0) + 1;
+          searchState.catchUpFixedLabels = [...(searchState.catchUpFixedLabels || []), "Search Mobile (" + missingMob + " lượt)"];
+          searchState.activeSearchMode = "mobile";
+          searchState.currentPhase = "mobile";
+          searchState.currentSearch = 0;
+          searchState.totalSearches = missingMob;
+          searchState.pendingKeyword = null;
+          searchState.lastStatusText = "📱 Chuẩn bị chạy bù Search Mobile (" + missingMob + " lượt còn thiếu)...";
+          await clearBingSession();
+          await enableMobileUA();
+          await delay(3500);
+          broadcastStatus();
+          try {
+            const createdTab = await chrome.tabs.create({
+              url: "https://www.bing.com/fd/auth/signin?action=interactive&provider=windows_live_id&return_url=https%3A%2F%2Fwww.bing.com%2F&device=mobile",
+              active: false
+            });
+            await waitForTabLoad(createdTab.id);
+            await delay(3500);
+            await chrome.tabs.remove(createdTab.id).catch(() => {});
+          } catch (err) {}
+          setTimeout(() => performSearch(), 900);
+          return { startedExtraSearches: true, fixedCount: searchState.catchUpFixedCount };
+        }
+      }
+    } catch (e) {
+      console.warn("[CatchUpSweep] ⚠️ Lỗi kiểm tra bù lượt Search:", e.message);
+    }
+  }
+
+  console.log("[CatchUpSweep] ✅ Hoàn tất quét lại lần cuối (đã chạy bù " + (searchState.catchUpFixedCount || 0) + " mục)!");
+  return {
+    startedExtraSearches: false,
+    fixedCount: searchState.catchUpFixedCount || 0
+  };
+}
+
 async function stopSearch(isCompleted = false, hasError = false) {
   const tempVal = searchState.isRunning;
   const wasSearchOnlyRun = Boolean(searchState.isSearchOnlyRun);
@@ -4062,7 +4393,7 @@ async function stopSearch(isCompleted = false, hasError = false) {
           setTaskStatus("visualsearch", "done", "✅ Ngày " + (retryVsRes.afterStatus?.currentDay || retryVsRes.afterStatus?.completedDays || 1) + "/7");
         } else {
           console.warn("[BingAutoSearch] ⚠️ Đã thử chạy lại Visual Search bù nhưng vẫn chưa hoàn tất streak.");
-          setTaskStatus("visualsearch", "error", "❌ Chưa lên điểm");
+          setTaskStatus("visualsearch", "error", "❌ Chưa xong (0/1)");
         }
       } catch (e) {
         console.warn("[BingAutoSearch] ⚠️ Lỗi chạy lại Visual Search bù:", e.message);
@@ -4228,32 +4559,29 @@ async function stopSearch(isCompleted = false, hasError = false) {
     } else if (tempVal4 > 0 || isCompleted) {
       try {
         const claimRes = await autoClaimBonusPoints(null);
-        if (claimRes?.claimed) {
-          setTaskStatus("claim", "done", "✅ +" + claimRes.points + "đ", false);
-        } else if (claimRes && claimRes.points === 0) {
-          setTaskStatus("claim", "done", "✅ 0đ chờ nhận", false);
+        if (claimRes?.claimed || (claimRes && claimRes.points === 0)) {
+          setTaskStatus("claim", "done", "✅ Không có chờ", false);
         }
       } catch (e) {}
-      const postRunBal = await captureBalanceAfterRun(nowMs).catch(() => null);
+      const suppressTab = Boolean(searchState._suppressDoneTabOnce);
+      searchState._suppressDoneTabOnce = false;
+      const catchUpCnt = Number(searchState.catchUpFixedCount) || 0;
       const vsCompletedParam = vsIsComplete ? "1" : "0";
       const vsDaysParam = searchState.visualSearchStatus?.afterStatus?.currentDay || searchState.visualSearchStatus?.afterStatus?.completedDays || 0;
-      const vsPtsParam = searchState.visualSearchStatus?.pointsDiff || 0;
-      const balQuerySuffix =
-        (postRunBal?.beforeBalance !== null && postRunBal?.beforeBalance !== undefined ? "&beforePts=" + postRunBal.beforeBalance : "") +
-        (postRunBal?.afterBalance !== null && postRunBal?.afterBalance !== undefined ? "&afterPts=" + postRunBal.afterBalance : "");
-      const tempVal6 = chrome.runtime.getURL("done.html?total=" + tempVal4 + "&mode=" + tempVal3 + "&duration=" + calcVal + "&completedAt=" + nowMs + "&startedAt=" + tempVal2 + "&version=" + encodeURIComponent(tempVal5) + "&vsCompleted=" + vsCompletedParam + "&vsDays=" + vsDaysParam + "&vsPts=" + vsPtsParam + balQuerySuffix);
-      const tabCreateOpts = {
-        url: tempVal6,
-        active: true
-      };
-      chrome.tabs.create(tabCreateOpts);
-      console.log("[BingAutoSearch] ✅ All done! " + tempVal4 + " searches in " + calcVal + "s (Visual Search: " + (vsIsComplete ? "Hoàn thành" : "Chưa hoàn thành") + ")");
+      if (!suppressTab) {
+        const tempVal6 = chrome.runtime.getURL("done.html?total=" + tempVal4 + "&mode=" + tempVal3 + "&duration=" + calcVal + "&completedAt=" + nowMs + "&startedAt=" + tempVal2 + "&version=" + encodeURIComponent(tempVal5) + "&vsCompleted=" + vsCompletedParam + "&vsDays=" + vsDaysParam + "&catchUp=" + catchUpCnt);
+        chrome.tabs.create({
+          url: tempVal6,
+          active: true
+        });
+      }
+      console.log("[BingAutoSearch] ✅ All done! " + tempVal4 + " searches in " + calcVal + "s | Catch-up fixed: " + catchUpCnt + " (Visual Search: " + (vsIsComplete ? "Hoàn thành" : "Chưa hoàn thành") + ")");
       if (chrome.notifications && tempVal4 > 0) {
         const optionsObj = {
           type: "basic",
           iconUrl: "icons/icon128.png",
-          title: "Nhiệm vụ hoàn tất! 🏆",
-          message: "Đã cày nát " + tempVal4 + " lượt tìm kiếm trong " + calcVal + "s!\nVào kho Microsoft Rewards lụm Bạc thôi Ní ơi! 💸",
+          title: "Kiểm tra & Hoàn tất phiên! 🏆",
+          message: "Đã chạy xong " + tempVal4 + " lượt tìm kiếm trong " + calcVal + "s" + (catchUpCnt > 0 ? " (đã tự quét & chạy bù " + catchUpCnt + " mục sót)" : "") + "!",
           priority: 2,
           silent: false,
           requireInteraction: false
@@ -5628,14 +5956,12 @@ function evaluateCheckInMultiSource({
     else if (legacyAndDone) sourceTag = "SAAndroid";
 
     const webBugged = Boolean(hasModernWebCheckIn && !rscCheckIn.isCurrentDayCompleted);
-    const popupText = points > 0
-      ? "✅ +" + points + "đ" + (webBugged && sourceTag !== "Earn" ? " (App)" : "")
-      : "✅ Ngày " + dayNumber + "/7";
-    const doneDetail = extraSapphire > 0
-      ? "Check-In +" + stepPts + "đ · Thẻ App +" + extraSapphire + "đ (" + sourceTag + ")"
-      : (webBugged
-          ? "Đã cộng điểm trên App (" + sourceTag + ") · Ngày " + dayNumber + "/7"
-          : "Đã điểm danh (" + sourceTag + ") · Ngày " + dayNumber + "/7");
+    const popupText = webBugged && sourceTag !== "Earn"
+      ? "✅ Đã nhận (App)"
+      : "✅ Đã điểm danh";
+    const doneDetail = webBugged
+      ? "Đã điểm danh trên App · Chờ Web đồng bộ (Ngày " + dayNumber + "/7)"
+      : "Đã điểm danh đầy đủ hôm nay (Ngày " + dayNumber + "/7)";
 
     return {
       isDone: true,
@@ -5664,7 +5990,7 @@ function evaluateCheckInMultiSource({
     keepLedgerAppDone: false,
     source: appVerified ? "App" : "Web",
     popupText: "Chưa làm · Ngày " + dayNumber + "/7",
-    doneDetail: "Chưa điểm danh · Ngày " + dayNumber + "/7 (+" + expectedPts + "đ)"
+    doneDetail: "Còn sót hôm nay · Chưa điểm danh (Ngày " + dayNumber + "/7)"
   };
 }
 
@@ -6370,8 +6696,10 @@ async function doReadToEarnAPI(existingToken, checkInBalance = null) {
     const remainingPoints = Math.max(0, pointMax - currentProgress);
     const neededArticles = remainingPoints > 0 ? Math.ceil(remainingPoints / 3) : 10;
     const maxReports = Math.min(15, Math.max(neededArticles + 2, 1));
-    console.log("[ReadToEarn] 💰 Balance: " + currentBalance + " | Tiến độ hiện tại: " + currentProgress + "/" + pointMax + "đ (Cần đọc ~" + neededArticles + " bài)");
-    setTaskStatus("readtoearn", "running", "⏳ " + currentProgress + "/" + pointMax + "đ...");
+    const maxArtTotal = Math.max(1, Math.round(pointMax / 3));
+    const curArtDone = Math.min(maxArtTotal, Math.floor(currentProgress / 3));
+    console.log("[ReadToEarn] 📰 Balance: " + currentBalance + " | Tiến độ hiện tại: " + curArtDone + "/" + maxArtTotal + " bài (Cần đọc ~" + neededArticles + " bài)");
+    setTaskStatus("readtoearn", "running", "⏳ " + curArtDone + "/" + maxArtTotal + " bài...");
 
     const saAndroidHeaders = {
       "X-Rewards-AppId": "SAAndroid/34.5.450113001",
@@ -6457,13 +6785,14 @@ async function doReadToEarnAPI(existingToken, checkInBalance = null) {
           articlesRead++;
         }
 
+        const liveArtDone = Math.min(maxArtTotal, Math.floor(currentProgress / 3));
         chrome.action.setBadgeText({
-          text: currentProgress + "đ"
+          text: liveArtDone + "/" + maxArtTotal
         }).catch(() => {});
-        searchState.lastStatusText = "📰 Đọc báo: " + currentProgress + "/" + pointMax + "đ (+" + totalGained + "đ)";
-        setTaskStatus("readtoearn", "running", "⏳ " + currentProgress + "/" + pointMax + "đ");
+        searchState.lastStatusText = "📰 Đọc báo: " + liveArtDone + "/" + maxArtTotal + " bài";
+        setTaskStatus("readtoearn", "running", "⏳ " + liveArtDone + "/" + maxArtTotal + " bài");
         if (checkInBalance) {
-          injectToast(checkInBalance, "📰 Đọc báo: " + currentProgress + "/" + pointMax + "đ (+" + totalGained + " pts)", 0).catch(() => {});
+          injectToast(checkInBalance, "📰 Đọc báo: " + liveArtDone + "/" + maxArtTotal + " bài", 0).catch(() => {});
         }
 
         if (currentProgress < pointMax && report < maxReports && !searchState.abortSignal) {
@@ -9434,24 +9763,32 @@ async function fetchRewardsQuickOverview(force = false) {
       const mobileMax = resolvedCounters.mobileMax;
       if (pcMax > 0 && searchState.taskStatuses.searchpc?.state !== "running") {
         recordTaskPoints("searchpc", { points: pcDone, maxPoints: pcMax });
+        const pcMaxTurns = Math.max(1, Math.round(pcMax / 3));
+        const pcDoneTurns = Math.min(pcMaxTurns, Math.floor(pcDone / 3));
+        const pcMissTurns = Math.max(0, pcMaxTurns - pcDoneTurns);
         if (pcDone >= pcMax) {
-          setTaskStatus("searchpc", "done", "✅ " + pcDone + "/" + pcMax + "đ", false);
+          setTaskStatus("searchpc", "done", "✅ Đủ " + pcMaxTurns + "/" + pcMaxTurns + " lượt", false);
         } else if (pcDone > 0) {
-          setTaskStatus("searchpc", "warn", pcDone + "/" + pcMax + "đ", false);
+          setTaskStatus("searchpc", "warn", "Thiếu " + pcMissTurns + " (" + pcDoneTurns + "/" + pcMaxTurns + ")", false);
         } else {
-          setTaskStatus("searchpc", "idle", "0/" + pcMax + "đ", false);
+          setTaskStatus("searchpc", "idle", "0/" + pcMaxTurns + " lượt", false);
         }
       }
       if (searchState.taskStatuses.searchmobile?.state !== "running") {
         recordTaskPoints("searchmobile", { points: mobileDone, maxPoints: mobileMax });
         if (mobileMax === 0) {
-          setTaskStatus("searchmobile", "done", "Lv1 (0đ)", false);
-        } else if (mobileDone >= mobileMax) {
-          setTaskStatus("searchmobile", "done", "✅ " + mobileDone + "/" + mobileMax + "đ", false);
-        } else if (mobileDone > 0) {
-          setTaskStatus("searchmobile", "warn", mobileDone + "/" + mobileMax + "đ", false);
+          setTaskStatus("searchmobile", "done", "Hạng Lv1", false);
         } else {
-          setTaskStatus("searchmobile", "idle", "0/" + mobileMax + "đ", false);
+          const mobMaxTurns = Math.max(1, Math.round(mobileMax / 3));
+          const mobDoneTurns = Math.min(mobMaxTurns, Math.floor(mobileDone / 3));
+          const mobMissTurns = Math.max(0, mobMaxTurns - mobDoneTurns);
+          if (mobileDone >= mobileMax) {
+            setTaskStatus("searchmobile", "done", "✅ Đủ " + mobMaxTurns + "/" + mobMaxTurns + " lượt", false);
+          } else if (mobileDone > 0) {
+            setTaskStatus("searchmobile", "warn", "Thiếu " + mobMissTurns + " (" + mobDoneTurns + "/" + mobMaxTurns + ")", false);
+          } else {
+            setTaskStatus("searchmobile", "idle", "0/" + mobMaxTurns + " lượt", false);
+          }
         }
       }
     }
@@ -9461,13 +9798,19 @@ async function fetchRewardsQuickOverview(force = false) {
     if (!overviewDomainDesync && vm?.flyoutResult && searchState.taskStatuses.dailyset?.state !== "running") {
       const todayKey = getFlyoutTodayKey(vm);
       const dsToday = vm.flyoutResult.dailySetPromotions?.[todayKey];
+      const moreArr = Array.isArray(vm.flyoutResult.morePromotions) ? vm.flyoutResult.morePromotions : [];
+      const pendingMore = moreArr.filter(p => p && !p.complete && p.isRewardable !== false && p.exclusiveLockedFeatureStatus !== "locked").length;
       if (Array.isArray(dsToday) && dsToday.length > 0) {
         const pendingDs = dsToday.filter(p => p && !p.complete && p.isRewardable !== false && p.exclusiveLockedFeatureStatus !== "locked").length;
-        if (pendingDs === 0) {
+        if (pendingDs === 0 && pendingMore === 0) {
           setTaskStatus("dailyset", "done", "✅ " + dsToday.length + "/" + dsToday.length + " thẻ", false);
+        } else if (pendingDs > 0) {
+          setTaskStatus("dailyset", "warn", "Sót " + pendingDs + "/" + dsToday.length + " thẻ", false);
         } else {
-          setTaskStatus("dailyset", "warn", "Chưa làm " + pendingDs + "/" + dsToday.length + " thẻ", false);
+          setTaskStatus("dailyset", "warn", "Sót " + pendingMore + " thẻ phụ", false);
         }
+      } else if (pendingMore > 0) {
+        setTaskStatus("dailyset", "warn", "Sót " + pendingMore + " thẻ phụ", false);
       }
     }
 
@@ -9529,12 +9872,15 @@ async function fetchRewardsQuickOverview(force = false) {
         rteKnownPts = rProg;
         rteFromApp = true;
         recordTaskPoints("readtoearn", { points: rProg, maxPoints: rMax });
+        const artMax = Math.max(1, Math.round(rMax / 3));
+        const artDone = isAppPromoComplete(rPromo) || rProg >= rMax ? artMax : Math.min(artMax, Math.floor(rProg / 3));
+        const artMiss = Math.max(0, artMax - artDone);
         if (isAppPromoComplete(rPromo) || rProg >= rMax) {
-          setTaskStatus("readtoearn", "done", "✅ " + rProg + "/" + rMax + "đ", false);
-        } else if (rProg > 0) {
-          setTaskStatus("readtoearn", "warn", rProg + "/" + rMax + "đ", false);
+          setTaskStatus("readtoearn", "done", "✅ Đủ " + artMax + "/" + artMax + " bài", false);
+        } else if (artDone > 0) {
+          setTaskStatus("readtoearn", "warn", "Thiếu " + artMiss + " (" + artDone + "/" + artMax + " bài)", false);
         } else {
-          setTaskStatus("readtoearn", "idle", "0/" + rMax + "đ", false);
+          setTaskStatus("readtoearn", "idle", "0/" + artMax + " bài", false);
         }
       }
     }
@@ -9594,14 +9940,13 @@ async function fetchRewardsQuickOverview(force = false) {
       }
     }
 
-    // 7. Claim Bonus Points
+    // 7. Claim Bonus Points (chỉ báo trạng thái còn mục chờ hay đã nhận sạch)
     const claimPts = parseClaimablePointsFromRsc(earnRsc, vm);
     if (searchState.taskStatuses.claim?.state !== "running") {
       if (claimPts > 0) {
-        setTaskStatus("claim", "warn", "🎁 Có " + claimPts + "đ chờ nhận", false);
+        setTaskStatus("claim", "warn", "🎁 Có thưởng chờ", false);
       } else {
-        const claimedToday = searchState.dailyPointsLedger?.claim?.points || 0;
-        setTaskStatus("claim", claimedToday > 0 ? "done" : "idle", claimedToday > 0 ? "✅ +" + claimedToday + "đ" : "0đ chờ nhận", false);
+        setTaskStatus("claim", "done", "✅ Không có chờ", false);
       }
     }
 
@@ -9737,20 +10082,17 @@ async function runStandaloneCheckIn() {
       };
     }
     if (res?.success) {
-      const shownPts = res.earnedPoints > 0 ? res.earnedPoints : (res.knownTodayPoints || 0);
-      const label = shownPts > 0
-        ? "✅ +" + shownPts + "đ" + (res.appPromoPoints > 0 ? " (💎+" + res.appPromoPoints + ")" : (res.earnedPoints === 0 ? " (App)" : ""))
-        : "✅ Đã điểm danh";
+      const label = res.earnedPoints === 0 && res.alreadyDone ? "✅ Đã nhận (App)" : "✅ Đã điểm danh";
       setTaskStatus("checkin", "done", label);
       const toastTabId = await findToastTab();
-      const msg = res.earnedPoints > 0
-        ? "📅 Check-In thành công! +" + res.earnedPoints + " điểm" + (res.appPromoPoints > 0 ? " (gồm +" + res.appPromoPoints + "đ thẻ App)" : "")
-        : "📅 Hôm nay tài khoản đã Check-In trên App (" + (res.verifiedSource || "SAIOS") + (shownPts > 0 ? ": +" + shownPts + "đ" : "") + ")!";
+      const msg = res.earnedPoints === 0 && res.alreadyDone
+        ? "📅 Hôm nay tài khoản đã Check-In trên App (" + (res.verifiedSource || "SAIOS") + ")!"
+        : "📅 Điểm danh App thành công!";
       await injectToast(toastTabId, msg, 4000).catch(() => {});
       return {
         success: true,
         earnedPoints: res.earnedPoints || 0,
-        knownTodayPoints: shownPts,
+        knownTodayPoints: res.knownTodayPoints || 0,
         message: msg
       };
     }
@@ -9786,24 +10128,20 @@ async function runStandaloneReadToEarn() {
       }
     }
     if (searchState.abortSignal) {
-      const partialPts = res?.earnedPoints || 0;
-      setTaskStatus("readtoearn", partialPts > 0 ? "warn" : "idle", partialPts > 0 ? "⏹ Dừng (+" + partialPts + "đ)" : "⏹ Đã dừng");
+      const partialArt = res?.articlesRead || 0;
+      setTaskStatus("readtoearn", partialArt > 0 ? "warn" : "idle", partialArt > 0 ? "⏹ Dừng (" + partialArt + " bài)" : "⏹ Đã dừng");
       return {
         success: false,
         aborted: true,
-        earnedPoints: partialPts,
-        message: "Đã dừng đọc báo (+" + partialPts + " điểm)"
+        earnedPoints: res?.earnedPoints || 0,
+        message: "Đã dừng đọc báo"
       };
     }
     if (res?.success) {
-      const progStr = res.pointMax ? (res.pointProgress + "/" + res.pointMax + "đ") : "Đã đọc đủ";
-      const label = res.earnedPoints > 0
-        ? "✅ +" + res.earnedPoints + "đ (" + progStr + ")"
-        : "✅ " + progStr;
+      const maxArt = Math.max(1, Math.round((res.pointMax || 30) / 3));
+      const label = "✅ Đủ " + maxArt + "/" + maxArt + " bài";
       setTaskStatus("readtoearn", "done", label);
-      const msg = res.earnedPoints > 0
-        ? "📰 Đọc báo hoàn tất! +" + res.earnedPoints + " điểm (Tiến độ: " + progStr + ")"
-        : "📰 Hôm nay đã đạt tối đa điểm đọc báo (" + progStr + ")!";
+      const msg = "📰 Đọc báo hoàn tất đủ " + maxArt + "/" + maxArt + " bài hôm nay!";
       await injectToast(toastTabId, msg, 4500).catch(() => {});
       return {
         success: true,
@@ -9838,7 +10176,7 @@ async function runStandaloneDailySet() {
     if (st === "OK") {
       const clicked = res?.clicked || 0;
       const pts = res?.earnedPoints || 0;
-      const label = pts > 0 ? "✅ +" + pts + "đ" : clicked > 0 ? "✅ Xong " + clicked + " thẻ" : "✅ Đã xong hết";
+      const label = clicked > 0 ? "✅ Xong " + clicked + " thẻ" : "✅ Đã xong hết";
       setTaskStatus("dailyset", "done", label);
       return {
         success: true,
@@ -9944,9 +10282,9 @@ async function runStandaloneClaimPoints() {
       };
     }
     if (res?.claimed) {
-      setTaskStatus("claim", "done", "✅ +" + res.points + "đ");
+      setTaskStatus("claim", "done", "✅ Đã nhận hết");
       const toastTabId = await findToastTab();
-      const msg = "💰 Đã nhận thành công +" + res.points + " điểm thưởng!";
+      const msg = "💰 Đã nhận hoàn tất các mục thưởng chờ!";
       await injectToast(toastTabId, msg, 4500).catch(() => {});
       return {
         success: true,
@@ -9956,20 +10294,20 @@ async function runStandaloneClaimPoints() {
       };
     }
     if (res?.points > 0) {
-      setTaskStatus("claim", "error", "❌ Còn " + res.points + "đ");
+      setTaskStatus("claim", "error", "❌ Còn mục chờ");
       return {
         success: false,
         claimed: false,
         points: res.points,
-        message: "Phát hiện " + res.points + "đ chờ nhận nhưng chưa claim được — hãy bấm thử lại!"
+        message: "Vẫn còn mục thưởng chờ nhận chưa claim được — hãy bấm thử lại!"
       };
     }
-    setTaskStatus("claim", "done", "✅ 0đ chờ nhận");
+    setTaskStatus("claim", "done", "✅ Không có chờ");
     return {
       success: true,
       claimed: false,
       points: 0,
-      message: "Hiện không có điểm thưởng nào đang chờ nhận (0đ)."
+      message: "Hiện không có mục thưởng nào bị bỏ sót chờ nhận."
     };
   });
 }
@@ -10272,18 +10610,19 @@ async function fetchFullDoneSummary(force = false) {
 
   const pendingClaimPts = parseClaimablePointsFromRsc(combinedRsc, isCrossDomainDesync ? null : vm);
   const claimedPts = ledger.claim?.points || 0;
-  const claimState = pendingClaimPts > 0 ? "warn" : (claimedPts > 0 || statuses.claim?.state === "done" ? "done" : "idle");
+  const claimState = pendingClaimPts > 0 ? "warn" : "done";
   const claimDetail = pendingClaimPts > 0
-    ? "Còn " + pendingClaimPts + "đ chờ nhận!"
-    : (claimedPts > 0 ? "Đã nhận thưởng chờ" : "0đ chờ nhận");
+    ? "Phát hiện mục thưởng đang chờ bấm nhận trên Dashboard!"
+    : "Không còn mục thưởng nào bị bỏ sót chờ nhận";
 
-  // 7. Daily Set, More Activities & Explore on Bing (có trần đối soát theo Today's points của Web để chặn thẻ tuần hôm qua đội điểm)
+  // 7. Daily Set, More Activities & Explore on Bing (tập trung kiểm tra xem còn thẻ nào chưa bấm hoàn thành hay không)
   let dsPts = ledger.dailyset?.points || 0;
   let dsMainOnlyPts = 0;
   let datedMoreOnlyPts = 0;
   let undatedMoreCandidates = [];
   let moreOnlyPts = 0;
   let moreDoneCards = 0;
+  let pendingMoreCards = 0;
   let dsMax = 0;
   let dsDoneCards = 0;
   let dsTotalCards = 0;
@@ -10341,23 +10680,27 @@ async function fetchFullDoneSummary(force = false) {
           undatedMoreCandidates.push(pVal);
         }
       } else if (p.isRewardable !== false) {
+        pendingMoreCards++;
         dsMax += pVal;
       }
     }
-  } else if (combinedRsc) {
+  }
+  if (dsTotalCards === 0 && combinedRsc) {
     const dsetRscFallback = parsePartnerStreakFromRsc(combinedRsc, "dailyset");
     if (dsetRscFallback) {
       dsTotalCards = dsetRscFallback.activitiesTotal || 3;
       dsDoneCards = dsetRscFallback.activitiesCompleted || (dsetRscFallback.isCurrentDayCompleted ? dsTotalCards : 0);
-      dsMax = dsTotalCards * 10;
+      dsMax += dsTotalCards * 10;
       if (dsetRscFallback.isCurrentDayCompleted) {
         dsMainOnlyPts = 30;
       }
     }
   }
-  const dsAllDone = dsTotalCards > 0 ? (dsDoneCards >= dsTotalCards) : (statuses.dailyset?.state === "done");
+  const pendingDsMainCards = Math.max(0, dsTotalCards - dsDoneCards);
+  const dsMainComplete = dsTotalCards > 0 ? pendingDsMainCards === 0 : (statuses.dailyset?.state === "done");
+  const dsAllDone = Boolean(dsMainComplete && pendingMoreCards === 0);
 
-  // 8. Streaks Summary (tính trước để lấy chính xác standaloneStreakPointsToday như Bing Search Streak +3đ)
+  // 8. Streaks Summary (kiểm tra trạng thái hoàn thành của các chuỗi Streak trên /earn)
   const streaksSummary = buildStreaksBreakdownSummary({
     combinedRsc,
     vm: isCrossDomainDesync ? null : vm,
@@ -10368,7 +10711,7 @@ async function fetchFullDoneSummary(force = false) {
     vsActiveDay,
     vsPts,
     vsMax,
-    dsAllDone,
+    dsAllDone: dsMainComplete,
     dsDoneCards,
     dsTotalCards,
     dsMainOnlyPts,
@@ -10377,54 +10720,26 @@ async function fetchFullDoneSummary(force = false) {
   });
   const standaloneStreakPointsToday = Number(streaksSummary.standaloneStreakPointsToday) || 0;
 
-  // Ngân sách điểm còn lại cho các thẻ tuần không gắn ngày (More tuần & Explore tuần) theo Today's points chính thức của Web
-  const hasOfficialTodayCap = Boolean(officialTodayPoints > 0 || (pcObj && Number.isFinite(parseInt(pcObj.dailyOffer, 10))));
-  const unSyncedAppCiAllowance = Boolean(ciDone && ciEval.webBugged && ciEval.keepLedgerAppDone) ? ciPts : 0;
-  const strictDatedPointsSum =
-    pcDone +
-    mobDone +
-    rtePts +
-    Math.max(0, ciPts - unSyncedAppCiAllowance) +
-    dsMainOnlyPts +
-    datedMoreOnlyPts +
-    vsPts +
-    questPts +
-    claimedPts +
-    standaloneStreakPointsToday;
-  let remainingUndatedBudget = hasOfficialTodayCap
-    ? Math.max(0, officialTodayPoints - strictDatedPointsSum)
-    : Infinity;
-
-  // Ưu tiên phần điểm Explore đã thực nhận trong ledger phiên hôm nay trước
-  let ledgerExplorePts = Math.max(0, Number(ledger.explore?.points) || 0);
-  if (hasOfficialTodayCap && ledgerExplorePts > remainingUndatedBudget) {
-    ledgerExplorePts = remainingUndatedBudget;
-  }
-  remainingUndatedBudget = Math.max(0, remainingUndatedBudget - ledgerExplorePts);
-
-  for (const pVal of undatedMoreCandidates) {
-    if (hasOfficialTodayCap && pVal > remainingUndatedBudget) {
-      continue;
+  let dsDetailText = "Đã quét toàn bộ thẻ nhiệm vụ trong ngày";
+  let dsStatusBadge = "Đã xong";
+  if (dsTotalCards > 0) {
+    if (pendingDsMainCards > 0) {
+      dsDetailText = "Còn sót " + pendingDsMainCards + "/" + dsTotalCards + " thẻ Daily Set" + (pendingMoreCards > 0 ? (" & " + pendingMoreCards + " thẻ phụ chưa bấm") : "");
+      dsStatusBadge = "Sót " + (pendingDsMainCards + pendingMoreCards) + " thẻ";
+    } else if (pendingMoreCards > 0) {
+      dsDetailText = "Xong " + dsDoneCards + "/" + dsTotalCards + " Daily Set · Còn sót " + pendingMoreCards + " thẻ phụ bên dưới chưa làm";
+      dsStatusBadge = "Sót " + pendingMoreCards + " thẻ phụ";
+    } else {
+      dsDetailText = "Đã hoàn thành đủ " + dsDoneCards + "/" + dsTotalCards + " thẻ Daily Set" + (moreDoneCards > 0 ? (" & " + moreDoneCards + " thẻ phụ") : "");
+      dsStatusBadge = "Xong " + dsDoneCards + "/" + dsTotalCards + " thẻ";
     }
-    remainingUndatedBudget = Math.max(0, remainingUndatedBudget - pVal);
-    moreDoneCards++;
-    moreOnlyPts += pVal;
-    dsMax += pVal;
+  } else if (pendingMoreCards > 0) {
+    dsDetailText = "Còn sót " + pendingMoreCards + " thẻ nhiệm vụ phụ chưa hoàn thành";
+    dsStatusBadge = "Sót " + pendingMoreCards + " thẻ";
   }
-  const calcDsEarned = dsMainOnlyPts + moreOnlyPts;
-  dsPts = hasOfficialTodayCap
-    ? Math.min(Math.max(dsPts, calcDsEarned), dsMainOnlyPts + moreOnlyPts + remainingUndatedBudget)
-    : Math.max(dsPts, calcDsEarned);
-  if (dsPts > calcDsEarned) {
-    const extraLedgerDs = dsPts - calcDsEarned;
-    remainingUndatedBudget = Math.max(0, remainingUndatedBudget - extraLedgerDs);
-  }
-  const dsDetailText = dsTotalCards > 0
-    ? ("Daily Set " + dsDoneCards + "/" + dsTotalCards + " (+" + dsMainOnlyPts + "đ)" + (moreOnlyPts > 0 ? " · Thẻ lẻ +" + moreOnlyPts + "đ (" + moreDoneCards + " thẻ)" : ""))
-    : "Đã quét thẻ ngày";
 
-  // Explore on Bing (chỉ cộng các thẻ tuần khớp trong trần điểm ngày của Web để không bị cộng nhầm thẻ tuần làm hôm qua)
-  let exPts = ledgerExplorePts;
+  // Explore on Bing
+  let exPts = Number(ledger.explore?.points) || 0;
   let exMax = 0;
   let exDoneCnt = 0;
   let exTotalCnt = 0;
@@ -10450,51 +10765,44 @@ async function fetchFullDoneSummary(force = false) {
   if (combinedRsc) {
     extractAllJsonObjectsContaining(combinedRsc, "\"offerId\"").forEach(o => collectEx(o, false));
   }
-  let calcExEarned = 0;
-  let exBudgetAfterLedger = remainingUndatedBudget;
-  let exRemainingToCoverLedger = ledgerExplorePts;
   for (const ex of exMap.values()) {
     if (ex.isLocked) continue;
     exTotalCnt++;
     exMax += ex.points;
     if (ex.isCompleted) {
       exDoneCnt++;
-      if (exRemainingToCoverLedger >= ex.points && ex.points > 0) {
-        exRemainingToCoverLedger -= ex.points;
-        calcExEarned += ex.points;
-      } else if (!hasOfficialTodayCap || ex.points <= exBudgetAfterLedger) {
-        exBudgetAfterLedger = Math.max(0, exBudgetAfterLedger - ex.points);
-        calcExEarned += ex.points;
-      }
     }
   }
-  if (calcExEarned > exPts) exPts = calcExEarned;
-  const exIsDone = (exTotalCnt > 0 && exDoneCnt >= exTotalCnt) || (exTotalCnt === 0 && statuses.explore?.state === "done");
+  const pendingExCnt = Math.max(0, exTotalCnt - exDoneCnt);
+  const exIsDone = exTotalCnt > 0 ? pendingExCnt === 0 : true;
 
   // 9. Streak Protection & 2x Perk
   const spInfo = combinedRsc ? parseStreakProtectionFromRsc(combinedRsc) : null;
   const perksInfo = combinedRsc ? detectSearchMultiplierPerks(combinedRsc, isCrossDomainDesync ? null : userInfo) : [];
+  const pendingPerk = perksInfo.find(p => !p.isCompleted);
   const activePerk = perksInfo.find(p => p.isCompleted);
-  let spState = statuses.streakperk?.state || "idle";
-  let spDetail = "Chưa kiểm tra";
-  let spBadge = "Bảo vệ";
-  if (spInfo) {
-    const dStr = spInfo.remainingDays !== null ? spInfo.remainingDays + "d" : "?d";
+  let spState = "done";
+  let spDetail = "Đã kiểm tra trạng thái Bảo vệ Streak & Perk";
+  let spBadge = "Đã kiểm tra";
+  if (pendingPerk) {
+    spState = "warn";
+    spDetail = "Phát hiện Perk nhân tốc độ Search (" + pendingPerk.multiplier + "x) chưa được bấm kích hoạt!";
+    spBadge = "Chờ bật Perk";
+  } else if (spInfo) {
+    const dStr = spInfo.remainingDays !== null ? spInfo.remainingDays + " ngày" : "? ngày";
     if (spInfo.isProtectionOn) {
       spState = "done";
-      spDetail = "Bảo vệ BẬT (còn " + dStr + ")";
-      spBadge = activePerk ? "BẬT · ⚡" + activePerk.multiplier + "x" : "Đang BẬT";
+      spDetail = "Bảo vệ Streak đang BẬT (còn " + dStr + ")";
+      spBadge = activePerk ? "Đang BẬT · ⚡" + activePerk.multiplier + "x" : "Đang BẬT";
     } else if (spInfo.remainingDays !== null && spInfo.remainingDays > 0) {
       spState = "warn";
-      spDetail = "Đang TẮT (còn " + dStr + ")";
+      spDetail = "Bảo vệ Streak đang TẮT (còn " + dStr + " khả dụng chưa bật)";
       spBadge = "Đang TẮT";
     } else {
       spState = "done";
-      spDetail = "Hết ngày bảo vệ (0d)";
-      spBadge = activePerk ? "⚡" + activePerk.multiplier + "x" : "0d";
+      spDetail = "Đã kiểm tra · Hết lượt bảo vệ (0 ngày)";
+      spBadge = activePerk ? "⚡" + activePerk.multiplier + "x" : "Đã kiểm tra";
     }
-  } else if (statuses.streakperk?.text) {
-    spDetail = statuses.streakperk.text.replace(/^[\s✅⏳❌⚠️🛡️⚡ℹ️]+/u, "").trim();
   }
 
   const ptsPerSearch = Math.max(
@@ -10508,15 +10816,38 @@ async function fetchFullDoneSummary(force = false) {
     ) || 3
   );
 
+  const pcTurnsMax = pcMax > 0 ? Math.max(1, Math.round(pcMax / ptsPerSearch)) : 0;
+  const pcTurnsDone = pcMax > 0 ? Math.min(pcTurnsMax, Math.floor(pcDone / ptsPerSearch)) : 0;
+  const pcTurnsMissing = Math.max(0, pcTurnsMax - pcTurnsDone);
+  const pcIsDone = pcMax === 0 || pcDone >= pcMax;
+
+  const mobTurnsMax = mobMax > 0 ? Math.max(1, Math.round(mobMax / ptsPerSearch)) : 0;
+  const mobTurnsDone = mobMax > 0 ? Math.min(mobTurnsMax, Math.floor(mobDone / ptsPerSearch)) : 0;
+  const mobTurnsMissing = Math.max(0, mobTurnsMax - mobTurnsDone);
+  const mobIsDone = mobMax === 0 || mobDone >= mobMax;
+
+  const rteArtMax = Math.max(1, Math.round(rteMax / 3));
+  const rteArtDone = rteDone ? rteArtMax : Math.min(rteArtMax, Math.floor(rtePts / 3));
+  const rteArtMissing = Math.max(0, rteArtMax - rteArtDone);
+
+  const vsEnabledFlag = parsedDoneVs
+    ? Boolean(parsedDoneVs.isEnabled || vsDone)
+    : true;
+  const vsRowDone = Boolean(vsDone || !vsEnabledFlag);
+
   const features = [
     {
       key: "searchpc",
       name: "Search PC",
       accent: "blue",
-      state: pcMax > 0 && pcDone >= pcMax ? "done" : (statuses.searchpc?.state || "idle"),
-      detail: pcMax > 0 ? (Math.ceil(pcDone / ptsPerSearch) + "/" + Math.ceil(pcMax / ptsPerSearch) + " lượt tìm kiếm") : "Không có hạn mức",
-      points: pcDone,
-      maxPoints: pcMax,
+      state: pcIsDone ? "done" : "warn",
+      detail: pcMax > 0
+        ? (pcIsDone
+            ? ("Đã chạy đủ " + pcTurnsMax + "/" + pcTurnsMax + " lượt tìm kiếm PC")
+            : ("Còn thiếu " + pcTurnsMissing + " lượt tìm kiếm PC (đã nhận " + pcTurnsDone + "/" + pcTurnsMax + " lượt)"))
+        : "Không yêu cầu trên tài khoản này",
+      statusBadge: pcMax > 0 ? (pcIsDone ? ("Đủ " + pcTurnsMax + "/" + pcTurnsMax + " lượt") : ("Thiếu " + pcTurnsMissing + " lượt")) : "Không yêu cầu",
+      missingLabel: !pcIsDone ? ("Search PC (thiếu " + pcTurnsMissing + " lượt)") : "",
       actionType: "START_SEARCH_ONLY",
       actionMode: "desktop"
     },
@@ -10524,10 +10855,14 @@ async function fetchFullDoneSummary(force = false) {
       key: "searchmobile",
       name: "Search Mobile",
       accent: "purple",
-      state: mobMax > 0 && mobDone >= mobMax ? "done" : (mobMax === 0 ? "done" : (statuses.searchmobile?.state || "idle")),
-      detail: mobMax > 0 ? (Math.ceil(mobDone / ptsPerSearch) + "/" + Math.ceil(mobMax / ptsPerSearch) + " lượt mobile") : "Tài khoản Level 1 (0đ)",
-      points: mobDone,
-      maxPoints: mobMax,
+      state: mobIsDone ? "done" : "warn",
+      detail: mobMax > 0
+        ? (mobIsDone
+            ? ("Đã chạy đủ " + mobTurnsMax + "/" + mobTurnsMax + " lượt tìm kiếm Mobile")
+            : ("Còn thiếu " + mobTurnsMissing + " lượt tìm kiếm Mobile (đã nhận " + mobTurnsDone + "/" + mobTurnsMax + " lượt)"))
+        : "Tài khoản Level 1 — Không có hạn mức Mobile",
+      statusBadge: mobMax > 0 ? (mobIsDone ? ("Đủ " + mobTurnsMax + "/" + mobTurnsMax + " lượt") : ("Thiếu " + mobTurnsMissing + " lượt")) : "Hạng Level 1",
+      missingLabel: !mobIsDone ? ("Search Mobile (thiếu " + mobTurnsMissing + " lượt)") : "",
       actionType: "START_SEARCH_ONLY",
       actionMode: "mobile"
     },
@@ -10535,99 +10870,99 @@ async function fetchFullDoneSummary(force = false) {
       key: "readtoearn",
       name: "Đọc báo (Read to Earn)",
       accent: "amber",
-      state: rteDone ? "done" : (statuses.readtoearn?.state || "idle"),
-      detail: rtePts + "/" + rteMax + " điểm đọc báo",
-      points: rtePts,
-      maxPoints: rteMax,
+      state: rteDone ? "done" : "warn",
+      detail: rteDone
+        ? ("Đã đọc đủ " + rteArtMax + "/" + rteArtMax + " bài báo hôm nay")
+        : ("Còn thiếu " + rteArtMissing + " bài báo chưa đọc (" + rteArtDone + "/" + rteArtMax + " bài)"),
+      statusBadge: rteDone ? ("Đủ " + rteArtMax + "/" + rteArtMax + " bài") : ("Thiếu " + rteArtMissing + " bài"),
+      missingLabel: !rteDone ? ("Đọc báo (thiếu " + rteArtMissing + " bài)") : "",
       actionType: "DO_READ_TO_EARN"
     },
     {
       key: "checkin",
-      name: "Check-In & Thẻ App",
+      name: "Check-In App",
       accent: "cyan",
       state: ciDone ? "done" : (statuses.checkin?.state === "error" ? "error" : "warn"),
-      detail: String(ciDetail).replace(/^[\s✅⏳❌⚠️📅💎]+/u, "").trim() || "Điểm danh SAIOS",
-      points: ciPts,
-      maxPoints: ciDone ? null : (ciEval.expectedPoints || null),
-      badgeWhenZeroDone: "Đã nhận",
+      detail: String(ciDetail).replace(/^[\s✅⏳❌⚠️📅💎]+/u, "").trim() || "Kiểm tra điểm danh App",
+      statusBadge: ciDone ? (ciEval.webBugged ? "Đã nhận (App)" : "Đã điểm danh") : "Chưa điểm danh",
+      missingLabel: !ciDone ? "Check-In App" : "",
       actionType: "DO_CHECK_IN"
     },
     {
       key: "dailyset",
       name: "Daily Set & Thẻ ngày",
       accent: "violet",
-      state: dsAllDone ? "done" : (statuses.dailyset?.state || "idle"),
+      state: dsAllDone ? "done" : "warn",
       detail: dsDetailText,
-      points: dsPts,
-      maxPoints: dsMax > 0 ? dsMax : null,
+      statusBadge: dsStatusBadge,
+      missingLabel: !dsAllDone ? ("Daily Set (" + dsStatusBadge.toLowerCase() + ")") : "",
       actionType: "DO_DAILY_SET"
     },
     {
       key: "explore",
       name: "Explore on Bing",
       accent: "teal",
-      state: exIsDone ? "done" : (exTotalCnt > 0 ? "idle" : "done"),
-      detail: exTotalCnt > 0 ? ("Hoàn thành " + exDoneCnt + "/" + exTotalCnt + " chủ đề") : "Không có thẻ chờ",
-      points: exPts,
-      maxPoints: exMax > 0 ? exMax : null,
+      state: exIsDone ? "done" : "warn",
+      detail: exTotalCnt > 0
+        ? (exIsDone
+            ? ("Đã hoàn thành đủ " + exDoneCnt + "/" + exTotalCnt + " chủ đề Explore")
+            : ("Còn sót " + pendingExCnt + "/" + exTotalCnt + " chủ đề Explore chưa tìm kiếm"))
+        : "Không có thẻ Explore nào đang chờ làm",
+      statusBadge: exTotalCnt > 0 ? (exIsDone ? ("Xong " + exDoneCnt + "/" + exTotalCnt + " thẻ") : ("Còn " + pendingExCnt + " thẻ")) : "Không có thẻ",
+      missingLabel: !exIsDone ? ("Explore Bing (còn " + pendingExCnt + " thẻ)") : "",
       actionType: "DO_EXPLORE_BING"
     },
     {
       key: "visualsearch",
       name: "Visual Search Streak",
       accent: "indigo",
-      state: vsDone ? "done" : (statuses.visualsearch?.state === "error" ? "error" : "warn"),
-      detail: vsDone ? ("Chuỗi ngày " + vsActiveDay + "/7 streak") : ("Chưa làm · Ngày " + vsActiveDay + "/7 (0/1)"),
-      points: vsPts,
-      maxPoints: vsMax,
+      isEnabled: vsEnabledFlag,
+      state: vsRowDone ? "done" : (statuses.visualsearch?.state === "error" ? "error" : "warn"),
+      detail: !vsEnabledFlag
+        ? "Tính năng chưa mở trên tài khoản này"
+        : (vsDone
+            ? ("Đã hoàn thành tìm kiếm ảnh hôm nay (1/1 · Ngày " + vsActiveDay + "/7)")
+            : ("Còn sót lượt tìm kiếm ảnh hôm nay (0/1 · Ngày " + vsActiveDay + "/7)")),
+      statusBadge: !vsEnabledFlag ? "Chưa mở" : (vsDone ? ("Xong · Ngày " + vsActiveDay + "/7") : "Chưa làm (0/1)"),
+      missingLabel: !vsRowDone ? "Visual Search (0/1)" : "",
       actionType: "DO_VISUAL_SEARCH"
     },
     {
       key: "quest",
       name: "Làm Quest (Punchcard)",
       accent: "rose",
-      state: questState === "idle" ? "done" : questState,
-      detail: questDetail || "Đã quét các mốc mở khóa",
-      points: questPts,
-      maxPoints: null,
-      badgeWhenZeroDone: "Xong mốc",
+      state: questState === "error" ? "error" : "done",
+      detail: questDetail || "Đã quét kiểm tra các mốc mở khóa",
+      statusBadge: questState === "error" ? "Lỗi kiểm tra" : (questDetail.includes("/") ? questDetail.replace(" nhiệm vụ", "") : "Đã quét mốc"),
+      missingLabel: questState === "error" ? "Làm Quest" : "",
       actionType: "DO_QUESTS"
     },
     {
       key: "claim",
-      name: "Claim Điểm Chờ",
+      name: "Nhận Thưởng Chờ (Claim)",
       accent: "gold",
       state: claimState,
       detail: claimDetail,
-      points: claimedPts,
-      maxPoints: pendingClaimPts > 0 ? claimedPts + pendingClaimPts : null,
+      statusBadge: pendingClaimPts > 0 ? "Còn mục chờ!" : "Đã nhận sạch",
+      missingLabel: pendingClaimPts > 0 ? "Nhận thưởng chờ Claim" : "",
       actionType: "DO_CLAIM_POINTS"
     },
     {
       key: "streakperk",
-      name: "Streak & Perk x2",
+      name: "Bảo vệ Streak & Perk",
       accent: "emerald",
+      hasPendingPerk: Boolean(pendingPerk),
       state: spState,
       detail: spDetail,
-      points: 0,
-      maxPoints: null,
-      isUtility: true,
-      utilityBadge: spBadge,
+      statusBadge: spBadge,
+      missingLabel: pendingPerk ? "Bật Perk Search" : (spState === "warn" ? "Bảo vệ Streak đang tắt" : ""),
       actionType: "DO_STREAK_PERK"
     }
   ];
 
-  const featuresPointsSum = features.reduce((sum, f) => sum + (Number(f.points) || 0), 0);
-  const explainedTotal = featuresPointsSum + standaloneStreakPointsToday;
-  const grandTotalToday = hasOfficialTodayCap
-    ? Math.max(officialTodayPoints, Math.min(explainedTotal, officialTodayPoints + unSyncedAppCiAllowance))
-    : Math.max(explainedTotal, officialTodayPoints);
-  const otherBonusPoints = Math.max(0, grandTotalToday - explainedTotal);
   const doneFeaturesCount = features.filter(f => f.state === "done").length;
-
-  const balanceTelemetry = availablePoints !== null
-    ? recordBalanceAfterDirect(availablePoints, grandTotalToday, Date.now())
-    : null;
+  const missingFeatures = features.filter(f => f.state !== "done");
+  const missingTaskNames = missingFeatures.map(f => f.missingLabel || f.name);
 
   if (!levelName && !isCrossDomainDesync && vm?.flyoutResult?.levelInfoPromotion?.attributes) {
     const lAttrs = vm.flyoutResult.levelInfoPromotion.attributes;
@@ -10640,19 +10975,16 @@ async function fetchFullDoneSummary(force = false) {
   }
 
   return {
-    availablePoints,
-    lifetimePoints,
     levelName,
     accountEmail: searchState.activeAccountEmail || _lastKnownEmail || "",
-    featuresPointsSum,
-    standaloneStreakPointsToday,
-    officialTodayPoints,
-    otherBonusPoints,
-    grandTotalToday,
     doneFeaturesCount,
     totalFeaturesCount: features.length,
+    missingCount: missingFeatures.length,
+    missingTaskNames,
+    catchUpFixedCount: Number(searchState.catchUpFixedCount) || 0,
+    catchUpFixedLabels: Array.isArray(searchState.catchUpFixedLabels) ? searchState.catchUpFixedLabels : [],
     isBusy: Boolean(searchState.isRunning || searchState.standaloneTask),
-    balanceTelemetry,
+    statusText: searchState.lastStatusText || "",
     streaksSummary,
     features
   };
@@ -10677,144 +11009,85 @@ function buildStreaksBreakdownSummary({
 } = {}) {
   const flyAttrs = !ignoreFlyout ? (vm?.flyoutResult?.dailyCheckInPromotion?.attributes || {}) : {};
 
-  // 1. 1,000 BONUS Stamps (12 stamps)
+  // 1. 12 Stamps Tracker (chỉ theo dõi tiến độ tem 0..12, không liệt kê điểm)
   let stampsCurrent = 0;
   let stampsTotal = 12;
-  let stampsBonusPts = 1000;
   if (combinedRsc) {
     const bonusObjs = extractAllJsonObjectsContaining(combinedRsc, "\"streakBonus\"");
     const bObj = bonusObjs.find(o => o && Number.isFinite(Number(o.streakBonus)) && o.activityProgress !== undefined);
     if (bObj) {
       stampsCurrent = parseInt(bObj.activityProgress, 10) || 0;
       stampsTotal = parseInt(bObj.activitiesTotal, 10) || 12;
-      stampsBonusPts = parseInt(bObj.streakBonus, 10) || 1000;
     }
   }
   if (stampsCurrent === 0 && !ignoreFlyout && flyAttrs) {
     const fProg = parseInt(flyAttrs.activityProgress, 10);
     const fMax = parseInt(flyAttrs.activity_max, 10);
-    const fBonus = parseInt(flyAttrs.point_max, 10);
     if (Number.isFinite(fProg) && fProg > 0) stampsCurrent = fProg;
     if (Number.isFinite(fMax) && fMax > 0) stampsTotal = fMax;
-    if (Number.isFinite(fBonus) && fBonus > 0) stampsBonusPts = fBonus;
   }
   if (stampsCurrent === 0 && !ignoreFlyout && vm?.flyoutResult?.levelInfoPromotion?.attributes?.hva_puzzle_pieces_completed_amount) {
     const hva = parseInt(vm.flyoutResult.levelInfoPromotion.attributes.hva_puzzle_pieces_completed_amount, 10);
     if (Number.isFinite(hva) && hva > 0) stampsCurrent = hva;
   }
 
-  const parseFlyPoints = (key, fallback) => {
-    try {
-      if (!ignoreFlyout && flyAttrs && flyAttrs[key]) {
-        const arr = JSON.parse(flyAttrs[key]);
-        if (Array.isArray(arr) && arr.length > 0) return arr.map(Number);
-      }
-    } catch (e) {}
-    return fallback;
-  };
-
   const items = [];
-  let standaloneStreakPointsToday = 0;
-  let pendingAchievablePointsToday = 0;
 
-  // Streak 1: Bing Search Streak ("bing") — dùng bingRsc.currentDay (chuẩn 1..7 cho cả trước & sau khi xong hôm nay)
+  // Streak 1: Bing Search Streak ("bing")
   const bingRsc = combinedRsc ? parsePartnerStreakFromRsc(combinedRsc, "bing") : null;
-  const bingSched = (Array.isArray(bingRsc?.dailyPoints) && bingRsc.dailyPoints.length > 0)
-    ? bingRsc.dailyPoints
-    : parseFlyPoints("partner_bing_points", [3, 3, 3, 3, 3, 3, 100]);
   const bingDone = bingRsc
     ? Boolean(bingRsc.isCurrentDayCompleted)
     : Boolean(!ignoreFlyout && String(flyAttrs.partner_bing_completed || "").toLowerCase() === "true");
   const bingEnabled = bingRsc ? Boolean(bingRsc.isEnabled || bingDone) : true;
-  const bingDay = bingRsc?.currentDay || parseInt(flyAttrs.partner_bing_currentStep, 10) || 1;
-  const bingClampedDay = Math.min(bingSched.length, Math.max(1, bingDay));
-  const bingStepPts = Number(bingSched[bingClampedDay - 1]) || 3;
-  const bingClaimPending = !ignoreFlyout && String(flyAttrs.partner_bing_claimingPending || "").toLowerCase() === "true" && pendingClaimPts > 0;
-  if (bingDone && !bingClaimPending) {
-    standaloneStreakPointsToday += bingStepPts;
-  } else if (!bingDone && bingEnabled) {
-    pendingAchievablePointsToday += bingStepPts;
-  }
+  const bingDay = Math.min(7, Math.max(1, bingRsc?.currentDay || parseInt(flyAttrs.partner_bing_currentStep, 10) || 1));
   items.push({
     key: "bing",
     name: "Bing Search Streak",
     isEnabled: bingEnabled,
     isCompletedToday: bingDone,
-    dayNumber: bingClampedDay,
-    totalDays: bingSched.length,
-    dailyPoints: bingSched,
-    todayStepPoints: bingStepPts,
+    dayNumber: bingDay,
+    totalDays: 7,
     activitiesCompleted: bingDone ? 1 : 0,
     activitiesTotal: 1,
     activityLabel: "Search: " + (bingDone ? "1/1" : "0/1"),
-    badgeText: bingDone
-      ? (bingClaimPending ? ("Chờ Claim +" + bingStepPts + " đ") : ("Đã cho +" + bingStepPts + " đ"))
-      : ("Chưa nhận · +" + bingStepPts + " đ"),
+    badgeText: bingDone ? "Đã xong (1/1)" : "Còn sót (0/1)",
     accountingNote: bingDone
-      ? (bingClaimPending
-          ? ("Đang chờ nhận trong mục Claim Điểm (+" + bingStepPts + "đ)")
-          : ("Cộng riêng ngoài Search PC/Mobile (+" + bingStepPts + "đ)"))
-      : ("Tìm kiếm 1 lượt để nhận +" + bingStepPts + "đ (Ngày 7 ★" + (bingSched[bingSched.length - 1] || 100) + "đ)")
+      ? "Đã ghi nhận lượt tìm kiếm giữ chuỗi hôm nay"
+      : "Cần chạy ít nhất 1 lượt tìm kiếm để giữ chuỗi"
   });
 
-  // Streak 2: Daily Set Streak ("dailyset") — dùng dsetRsc.currentDay để không lệch -1 ngày khi RSC cập nhật chậm hơn Flyout
+  // Streak 2: Daily Set Streak ("dailyset")
   const dsetRsc = combinedRsc ? parsePartnerStreakFromRsc(combinedRsc, "dailyset") : null;
-  const dsetSched = (Array.isArray(dsetRsc?.dailyPoints) && dsetRsc.dailyPoints.length > 0)
-    ? dsetRsc.dailyPoints
-    : parseFlyPoints("partner_dset_points", [30, 30, 30, 30, 30, 30, 100]);
   const dsetDone = Boolean(
     dsetRsc?.isCurrentDayCompleted ||
     (!ignoreFlyout && String(flyAttrs.partner_dset_completed || "").toLowerCase() === "true") ||
     (!ignoreFlyout && dsTotalCards > 0 && dsAllDone)
   );
-  const dsetDay = dsetRsc?.currentDay || parseInt(flyAttrs.partner_dset_currentStep, 10) || 1;
-  const dsetClampedDay = Math.min(dsetSched.length, Math.max(1, dsetDay));
-  const dsetStepPts = Number(dsetSched[dsetClampedDay - 1]) || 30;
+  const dsetDay = Math.min(7, Math.max(1, dsetRsc?.currentDay || parseInt(flyAttrs.partner_dset_currentStep, 10) || 1));
   const dsetActDone = !ignoreFlyout && dsTotalCards > 0
     ? dsDoneCards
     : (dsetRsc?.activitiesCompleted || (dsetDone ? (dsetRsc?.activitiesTotal || 3) : 0));
   const dsetActTotal = !ignoreFlyout && dsTotalCards > 0 ? dsTotalCards : (dsetRsc?.activitiesTotal || 3);
-  const dsetExtraDay7 = dsetClampedDay >= 7 && dsetStepPts > 30 ? (dsetStepPts - 30) : 0;
-  if (dsetDone && dsetExtraDay7 > 0) {
-    standaloneStreakPointsToday += dsetExtraDay7;
-  } else if (!dsetDone && dsetExtraDay7 > 0) {
-    pendingAchievablePointsToday += dsetExtraDay7;
-  }
   items.push({
     key: "dailyset",
     name: "Daily Set Streak",
     isEnabled: true,
     isCompletedToday: dsetDone,
-    dayNumber: dsetClampedDay,
-    totalDays: dsetSched.length,
-    dailyPoints: dsetSched,
-    todayStepPoints: dsetStepPts,
+    dayNumber: dsetDay,
+    totalDays: 7,
     activitiesCompleted: dsetActDone,
     activitiesTotal: dsetActTotal,
     activityLabel: "Activity: " + dsetActDone + "/" + dsetActTotal,
-    badgeText: dsetDone
-      ? (dsetExtraDay7 > 0 ? ("Thưởng ★ +" + dsetStepPts + " đ") : ("Đã gộp +" + (dsMainOnlyPts || 30) + " đ"))
-      : ("Chưa xong · +" + dsetStepPts + " đ"),
+    badgeText: dsetDone ? ("Đã xong (" + dsetActDone + "/" + dsetActTotal + ")") : ("Còn sót (" + dsetActDone + "/" + dsetActTotal + ")"),
     accountingNote: dsetDone
-      ? (dsetExtraDay7 > 0
-          ? ("30đ ở Daily Set + thưởng mốc Ngày 7 thêm +" + dsetExtraDay7 + "đ (+1 tem)")
-          : ("30đ đã nằm trong mục Daily Set (Ngày 7 thưởng ★" + (dsetSched[dsetSched.length - 1] || 100) + "đ)"))
-      : ("Hoàn thành đủ " + dsetActTotal + " thẻ Daily Set để nhận +" + dsetStepPts + "đ")
+      ? "Đã hoàn thành đủ bộ thẻ Daily Set giữ chuỗi"
+      : ("Cần làm nốt " + Math.max(1, dsetActTotal - dsetActDone) + " thẻ Daily Set hôm nay")
   });
 
   // Streak 3: Bing App Streak ("bingapp" / Check-In)
   const appRsc = combinedRsc ? parseCheckInStreakFromRsc(combinedRsc) : null;
-  const appSched = (Array.isArray(appRsc?.dailyPoints) && appRsc.dailyPoints.length > 0)
-    ? appRsc.dailyPoints
-    : parseFlyPoints("partner_sapphire_points", [5, 5, 10, 10, 15, 15, 50]);
   const appDone = Boolean(ciEval?.isDone);
-  const appDay = Math.min(appSched.length, Math.max(1, Number(appRsc?.currentDay || ciEval?.dayNumber) || 1));
-  const appStepPts = Math.min(
-    50,
-    appDone
-      ? (Number(ciEval?.checkInPoints) || Number(appSched[appDay - 1]) || 5)
-      : (Number(appSched[appDay - 1]) || 5)
-  );
+  const appDay = Math.min(7, Math.max(1, Number(appRsc?.currentDay || ciEval?.dayNumber) || 1));
   const webAppCardLagging = Boolean(appDone && appRsc && !appRsc.isCurrentDayCompleted);
   items.push({
     key: "bingapp",
@@ -10822,146 +11095,75 @@ function buildStreaksBreakdownSummary({
     isEnabled: true,
     isCompletedToday: appDone,
     dayNumber: appDay,
-    totalDays: appSched.length,
-    dailyPoints: appSched,
-    todayStepPoints: appStepPts,
+    totalDays: 7,
     activitiesCompleted: appDone ? 1 : 0,
     activitiesTotal: 1,
     activityLabel: "Check-in: " + (appDone ? (webAppCardLagging ? "1/1 (App)" : "1/1") : "0/1"),
-    badgeText: appDone ? ("Đã cho +" + appStepPts + " đ") : ("Chưa nhận · +" + appStepPts + " đ"),
+    badgeText: appDone ? (webAppCardLagging ? "Đã nhận (App)" : "Đã xong (1/1)") : "Còn sót (0/1)",
     accountingNote: appDone
       ? (webAppCardLagging
-          ? ("Đã tính ở mục Check-In (App +" + appStepPts + "đ · thẻ Web đang trễ 0/1)")
-          : ("Đã tính ở mục Check-In (+" + appStepPts + "đ · Ngày 7 ★" + (appSched[appSched.length - 1] || 50) + "đ)"))
-      : ("Bấm Check-In để nhận +" + appStepPts + "đ & tăng chuỗi App")
+          ? "App đã ghi nhận điểm danh · thẻ Web đang chờ đồng bộ"
+          : "Đã ghi nhận điểm danh App hôm nay")
+      : "Cần chạy Check-In để không bị sót chuỗi App"
   });
 
   // Streak 4: Visual Search Streak ("visualsearch")
-  const vsSched = (Array.isArray(parsedDoneVs?.dailyPoints) && parsedDoneVs.dailyPoints.length > 0)
-    ? parsedDoneVs.dailyPoints
-    : parseFlyPoints("partner_visualsearch_points", [5, 5, 5, 5, 5, 5, 100]);
   const vsEnabled = parsedDoneVs
     ? Boolean(parsedDoneVs.isEnabled || vsDone)
     : (String(flyAttrs.partner_visualsearch_isEnabled || "true").toLowerCase() === "true" || vsDone);
-  const vsDayNum = Math.min(vsSched.length, Math.max(1, parsedDoneVs?.currentDay || vsActiveDay || 1));
-  const vsStepVal = vsDone ? (vsPts || Number(vsSched[vsDayNum - 1]) || 5) : (vsMax || Number(vsSched[vsDayNum - 1]) || 5);
+  const vsDayNum = Math.min(7, Math.max(1, parsedDoneVs?.currentDay || vsActiveDay || 1));
   items.push({
     key: "visualsearch",
     name: "Visual Search Streak",
     isEnabled: vsEnabled,
     isCompletedToday: vsDone,
     dayNumber: vsDayNum,
-    totalDays: vsSched.length,
-    dailyPoints: vsSched,
-    todayStepPoints: vsStepVal,
+    totalDays: 7,
     activitiesCompleted: vsDone ? 1 : 0,
     activitiesTotal: 1,
     activityLabel: "Activity: " + (vsDone ? "1/1" : "0/1"),
-    badgeText: vsDone
-      ? ("Đã cho +" + vsStepVal + " đ")
-      : (vsEnabled ? ("Chưa nhận · +" + vsStepVal + " đ") : ("Chưa bật · +" + vsStepVal + " đ")),
+    badgeText: vsDone ? "Đã xong (1/1)" : (vsEnabled ? "Còn sót (0/1)" : "Chưa mở"),
     accountingNote: vsDone
-      ? ("Đã tính ở mục Visual Search (+" + vsStepVal + "đ · Ngày 7 ★" + (vsSched[vsSched.length - 1] || 100) + "đ)")
-      : ("Chạy Visual Search để nhận +" + vsStepVal + "đ hôm nay")
+      ? "Đã hoàn thành tìm kiếm hình ảnh hôm nay"
+      : (vsEnabled ? "Cần chạy Visual Search để không sót chuỗi ảnh" : "Tính năng chưa kích hoạt trên tài khoản")
   });
 
-  // Optional Streaks if active on account: Edge Browsing ("edge") & Outlook ("outlook")
+  // Optional Streaks: Edge / Outlook (chỉ hiện nếu đang bật trên tài khoản, không hiện điểm)
   const optionalStreaks = [
-    { partner: "edge", title: "Edge Browsing Streak", flyKey: "partner_edge_points", defSched: [5, 10, 20, 30, 40, 80, 120], unit: "Minutes" },
-    { partner: "outlook", title: "Outlook Email Streak", flyKey: "partner_outlook_points", defSched: [5, 5, 5, 5, 5, 5, 100], unit: "Email" }
+    { partner: "edge", title: "Edge Browsing Streak", unit: "Minutes" },
+    { partner: "outlook", title: "Outlook Email Streak", unit: "Email" }
   ];
   for (const opt of optionalStreaks) {
     const optRsc = combinedRsc ? parsePartnerStreakFromRsc(combinedRsc, opt.partner) : null;
     if (!optRsc || (!optRsc.isEnabled && !optRsc.isCurrentDayCompleted)) continue;
-    const optSched = (Array.isArray(optRsc.dailyPoints) && optRsc.dailyPoints.length > 0)
-      ? optRsc.dailyPoints
-      : parseFlyPoints(opt.flyKey, opt.defSched);
     const optDone = Boolean(optRsc.isCurrentDayCompleted);
-    const optDay = Math.min(optSched.length, Math.max(1, optRsc.currentDay || 1));
-    const optPts = Number(optSched[optDay - 1]) || 5;
-    if (optDone) {
-      standaloneStreakPointsToday += optPts;
-    } else {
-      pendingAchievablePointsToday += optPts;
-    }
+    const optDay = Math.min(7, Math.max(1, optRsc.currentDay || 1));
     items.push({
       key: opt.partner,
       name: opt.title,
       isEnabled: true,
       isCompletedToday: optDone,
       dayNumber: optDay,
-      totalDays: optSched.length,
-      dailyPoints: optSched,
-      todayStepPoints: optPts,
+      totalDays: 7,
       activitiesCompleted: optRsc.activitiesCompleted || 0,
       activitiesTotal: optRsc.activitiesTotal || 1,
       activityLabel: opt.unit + ": " + (optRsc.activitiesCompleted || 0) + "/" + (optRsc.activitiesTotal || 1),
-      badgeText: optDone ? ("Đã cho +" + optPts + " đ") : ("Chưa nhận · +" + optPts + " đ"),
-      accountingNote: optDone
-        ? ("Cộng riêng vào tổng điểm ngày (+" + optPts + "đ)")
-        : ("Chưa hoàn thành chuỗi " + opt.title + " (+" + optPts + "đ)")
+      badgeText: optDone ? "Đã xong" : "Còn sót",
+      accountingNote: optDone ? "Đã hoàn thành trong ngày" : ("Chưa hoàn thành chuỗi " + opt.title)
     });
   }
 
-  // Classic Multi-Day Daily Streak Bonus (+45đ / +75đ / +105đ / +150đ) — khóa chuẩn Daily streak 🔥 trên /earn
   const classicStreak = parseClassicDailyStreakInfo(vm, dsetDone, combinedRsc, ignoreFlyout);
-  if (classicStreak.exists && (classicStreak.streakDays > 0 || classicStreak.daysRemaining > 0 || classicStreak.unlockedBonusToday > 0)) {
-    const unlockedPts = classicStreak.unlockedBonusToday;
-    const nextPts = classicStreak.upcomingBonusPoints || 150;
-    const winMax = Math.min(10, Math.max(3, classicStreak.milestoneWindowMax || 7));
-    const rawWinProg = classicStreak.milestoneWindowProgress > 0
-      ? classicStreak.milestoneWindowProgress + (dsetDone ? 0 : 1)
-      : (classicStreak.streakDays > 0 ? ((classicStreak.streakDays - 1) % winMax) + 1 : 1);
-    const winProg = unlockedPts > 0
-      ? winMax
-      : Math.min(winMax, Math.max(1, rawWinProg));
-    const milestoneTrack = Array.from({ length: winMax }, (_, idx) => (idx === winMax - 1 ? (unlockedPts || nextPts) : 0));
-
-    if (unlockedPts > 0) {
-      standaloneStreakPointsToday += unlockedPts;
-    } else if (!dsetDone && classicStreak.daysRemaining === 1 && nextPts > 0) {
-      pendingAchievablePointsToday += nextPts;
-    }
-
-    items.push({
-      key: "classic_streak",
-      name: "Daily Streak (Mốc Chuỗi Ngày)",
-      isEnabled: true,
-      isMilestoneTracker: true,
-      isCompletedToday: unlockedPts > 0,
-      dayNumber: winProg,
-      totalDays: winMax,
-      dailyPoints: milestoneTrack,
-      todayStepPoints: unlockedPts > 0 ? unlockedPts : nextPts,
-      dayLabel: "Daily streak: 🔥 " + classicStreak.streakDays + " ngày",
-      activityLabel: classicStreak.lifetimeMaxDays > 0
-        ? ("Kỷ lục: " + classicStreak.lifetimeMaxDays + " ngày")
-        : ("Tiến độ mốc: " + winProg + "/" + winMax),
-      badgeText: unlockedPts > 0
-        ? ("Nổ mốc +" + unlockedPts + " đ")
-        : (classicStreak.daysRemaining > 0
-            ? ("Còn " + classicStreak.daysRemaining + " ngày → +" + nextPts + " đ")
-            : ("Đang giữ 🔥 " + classicStreak.streakDays + " ngày")),
-      accountingNote: unlockedPts > 0
-        ? ("Đã cộng riêng thưởng mốc chuỗi Daily Set liên tiếp (+" + unlockedPts + "đ)")
-        : (classicStreak.daysRemaining > 0
-            ? ("Chưa tới ngày nổ mốc · duy trì thêm " + classicStreak.daysRemaining + " ngày nhận +" + nextPts + "đ")
-            : ("Theo dõi Daily streak 🔥 trên /earn (nổ thưởng ở các mốc 3, 7, 14... ngày)"))
-    });
-  }
-
-  const coreStreakItems = items.filter(i => !i.isMilestoneTracker || i.isCompletedToday);
+  const enabledCoreItems = items.filter(i => i.isEnabled !== false);
 
   return {
+    dailyStreakDays: classicStreak.streakDays || 0,
     bonusStamps: {
       current: stampsCurrent,
-      total: stampsTotal,
-      bonusPoints: stampsBonusPts
+      total: stampsTotal
     },
-    standaloneStreakPointsToday,
-    pendingAchievablePointsToday,
-    streaksDoneCount: coreStreakItems.filter(i => i.isCompletedToday).length,
-    streaksTotalCount: coreStreakItems.length,
+    streaksDoneCount: enabledCoreItems.filter(i => i.isCompletedToday).length,
+    streaksTotalCount: enabledCoreItems.length,
     items
   };
 }
@@ -10992,6 +11194,15 @@ chrome.runtime.onMessage.addListener((item, index, sendResponse) => {
       startSearch({
         searchOnly: true,
         overrideMode: item.mode === "mobile" ? "mobile" : "desktop"
+      });
+      sendResponse({
+        success: true
+      });
+      break;
+    case "RUN_CATCH_UP_ALL":
+      startSearch({
+        catchUpOnly: true,
+        silentDoneTab: Boolean(item.silentDoneTab)
       });
       sendResponse({
         success: true

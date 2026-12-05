@@ -369,6 +369,7 @@ document.addEventListener("DOMContentLoaded", () => {
       statusBadge.classList.add("running");
 
       const phaseNames = {
+        audit: "Quét sót...",
         checkin: "Check-In",
         readtoearn: "Đọc báo",
         dailyset: "Daily Set",
@@ -376,7 +377,7 @@ document.addEventListener("DOMContentLoaded", () => {
         explore: "Explore",
         streakperk: "Bảo vệ",
         visualsearch: "Visual",
-        claim: "Claim",
+        claim: "Nhận thưởng",
         mobile: "Mobile",
         desktop: "Desktop"
       };

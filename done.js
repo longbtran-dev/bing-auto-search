@@ -6,34 +6,28 @@ document.addEventListener("DOMContentLoaded", () => {
   const completedAtParam = params.get("completedAt");
   const startedAtParam = params.get("startedAt");
   const versionParam = params.get("version");
-  const beforePtsParam = params.get("beforePts");
-  const afterPtsParam = params.get("afterPts");
+  const catchUpParam = parseInt(params.get("catchUp") || "0", 10);
 
   const totalSearchesEl = document.getElementById("totalSearches");
   const modeEl = document.getElementById("mode");
   const durationEl = document.getElementById("duration");
   const completedAtEl = document.getElementById("completedAt");
   const startedAtEl = document.getElementById("startedAt");
-  const avgSpeedEl = document.getElementById("avgSpeed");
+  const catchUpStatEl = document.getElementById("catchUpStat");
   const footerVersionEl = document.getElementById("footerVersion");
 
   const levelPillEl = document.getElementById("levelPill");
   const accountEmailPillEl = document.getElementById("accountEmailPill");
   const refreshSummaryBtn = document.getElementById("refreshSummaryBtn");
   const refreshSummaryLabel = document.getElementById("refreshSummaryLabel");
+  const donePillBadge = document.getElementById("donePillBadge");
+  const auditStatusCard = document.getElementById("auditStatusCard");
   const doneRatioBadge = document.getElementById("doneRatioBadge");
-  const heroTodayTotal = document.getElementById("heroTodayTotal");
-  const heroTodaySub = document.getElementById("heroTodaySub");
-  const heroAccountBalance = document.getElementById("heroAccountBalance");
-  const heroLifetimeSub = document.getElementById("heroLifetimeSub");
-  const balBeforeLabelEl = document.getElementById("balBeforeLabel");
-  const balBeforeValEl = document.getElementById("balBeforeVal");
-  const balBeforeSubEl = document.getElementById("balBeforeSub");
-  const balAfterValEl = document.getElementById("balAfterVal");
-  const balAfterSubEl = document.getElementById("balAfterSub");
-  const balDeltaLabelEl = document.getElementById("balDeltaLabel");
-  const balDeltaValEl = document.getElementById("balDeltaVal");
-  const balDeltaSubEl = document.getElementById("balDeltaSub");
+  const heroAuditHeadline = document.getElementById("heroAuditHeadline");
+  const heroAuditSub = document.getElementById("heroAuditSub");
+  const runCatchUpAllBtn = document.getElementById("runCatchUpAllBtn");
+  const runCatchUpAllLabel = document.getElementById("runCatchUpAllLabel");
+  const catchUpNoteSub = document.getElementById("catchUpNoteSub");
   const featuresProgressPill = document.getElementById("featuresProgressPill");
   const featuresListEl = document.getElementById("featuresList");
   const streaksProgressPill = document.getElementById("streaksProgressPill");
@@ -41,12 +35,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const stampsSubEl = document.getElementById("stampsSub");
   const stampsDotsEl = document.getElementById("stampsDots");
   const streaksListEl = document.getElementById("streaksList");
-  const streaksFootTextEl = document.getElementById("streaksFootText");
-  const streaksFootPtsEl = document.getElementById("streaksFootPts");
-  const extraBonusRow = document.getElementById("extraBonusRow");
-  const extraBonusVal = document.getElementById("extraBonusVal");
-  const grandTotalFormula = document.getElementById("grandTotalFormula");
-  const tableGrandTotal = document.getElementById("tableGrandTotal");
+  const auditFooterText = document.getElementById("auditFooterText");
   const closeBtn = document.getElementById("closeBtn");
 
   const FEATURE_ICONS = {
@@ -84,10 +73,6 @@ document.addEventListener("DOMContentLoaded", () => {
     return seconds + "s";
   }
 
-  function formatNum(n) {
-    return Number(n || 0).toLocaleString("en-US");
-  }
-
   const modeLabels = {
     desktop: "PC",
     mobile: "Mobile",
@@ -100,11 +85,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const startedDateObj = new Date(Number.isFinite(startedMs) ? startedMs : Date.now());
 
   const isLiveView = params.get("view") === "live";
-  const donePillEl = document.querySelector(".done-pill");
   const timeRangeEl = document.querySelector(".time-range");
-  if (isLiveView) {
-    if (donePillEl) donePillEl.textContent = "LIVE POINTS";
-    if (timeRangeEl) timeRangeEl.textContent = "Bảng phân rã trực tiếp nguồn điểm & chuỗi Streaks trong ngày";
+  if (isLiveView && timeRangeEl) {
+    timeRangeEl.textContent = "Chế độ rà soát trực tiếp các mục còn thiếu & chạy bù tự động";
   }
 
   if (totalSearchesEl) totalSearchesEl.textContent = String(total);
@@ -112,9 +95,8 @@ document.addEventListener("DOMContentLoaded", () => {
   if (durationEl) durationEl.textContent = formatDuration(durationSec);
   if (startedAtEl) startedAtEl.textContent = formatTime(startedDateObj);
   if (completedAtEl) completedAtEl.textContent = formatTime(completedDateObj);
-  if (avgSpeedEl) {
-    const avgSecPerSearch = total > 0 ? durationSec / total : 0;
-    avgSpeedEl.textContent = total > 0 ? avgSecPerSearch.toFixed(1) + "s/lượt" : "--";
+  if (catchUpStatEl) {
+    catchUpStatEl.textContent = catchUpParam > 0 ? ("Đã bù " + catchUpParam + " mục") : "Đã quét";
   }
   if (footerVersionEl) {
     footerVersionEl.textContent = versionParam
@@ -122,113 +104,39 @@ document.addEventListener("DOMContentLoaded", () => {
       : "v" + (chrome.runtime?.getManifest?.()?.version || "2.4.0");
   }
 
-  function renderBalanceTelemetry(bt, availablePointsFallback, grandTotalFallback) {
-    const hasParamBefore = beforePtsParam !== null && beforePtsParam !== "" && Number.isFinite(Number(beforePtsParam));
-    const hasParamAfter = afterPtsParam !== null && afterPtsParam !== "" && Number.isFinite(Number(afterPtsParam));
+  let busyPollTimer = null;
 
-    const beforeBal = bt && Number.isFinite(Number(bt.beforeBalance))
-      ? Number(bt.beforeBalance)
-      : (hasParamBefore ? Number(beforePtsParam) : null);
-    const afterBal = bt && Number.isFinite(Number(bt.afterBalance))
-      ? Number(bt.afterBalance)
-      : (availablePointsFallback !== null && availablePointsFallback !== undefined && Number.isFinite(Number(availablePointsFallback))
-          ? Number(availablePointsFallback)
-          : (hasParamAfter ? Number(afterPtsParam) : null));
-    const dayStartBal = bt && Number.isFinite(Number(bt.dayStartBalance))
-      ? Number(bt.dayStartBalance)
-      : (afterBal !== null && Number.isFinite(Number(grandTotalFallback)) ? Math.max(0, afterBal - Number(grandTotalFallback)) : null);
-    const hasExplicitSession = bt ? Boolean(bt.hasExplicitSession) : hasParamBefore;
-
-    if (balBeforeLabelEl) {
-      balBeforeLabelEl.textContent = hasExplicitSession ? "Điểm trước khi cày" : "Điểm đầu chu kỳ ngày";
-    }
-    if (balBeforeValEl) {
-      balBeforeValEl.textContent = beforeBal !== null ? formatNum(beforeBal) + " pts" : "-- pts";
-    }
-    if (balBeforeSubEl) {
-      if (hasExplicitSession && dayStartBal !== null && beforeBal !== null && dayStartBal < beforeBal) {
-        balBeforeSubEl.textContent = "Đầu chu kỳ ngày: " + formatNum(dayStartBal) + " pts";
-      } else if (hasExplicitSession && bt?.sessionStartedAt) {
-        balBeforeSubEl.textContent = "Ghi nhận lúc " + formatTime(new Date(bt.sessionStartedAt));
-      } else if (!hasExplicitSession && dayStartBal !== null) {
-        balBeforeSubEl.textContent = "Mốc mở đầu chu kỳ Rewards hôm nay";
-      } else {
-        balBeforeSubEl.textContent = "Mốc trước khi chạy tác vụ";
+  function startBusyPolling() {
+    if (busyPollTimer) return;
+    busyPollTimer = setInterval(() => {
+      if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+        clearInterval(busyPollTimer);
+        busyPollTimer = null;
+        return;
       }
-    }
-
-    if (balAfterValEl) {
-      balAfterValEl.textContent = afterBal !== null ? formatNum(afterBal) + " pts" : "-- pts";
-    }
-    if (balAfterSubEl) {
-      balAfterSubEl.textContent = afterBal !== null
-        ? "Số dư thực tế trên Microsoft Rewards"
-        : "Đang đồng bộ số dư...";
-    }
-
-    const delta = afterBal !== null && beforeBal !== null ? (afterBal - beforeBal) : null;
-    const dayNetDelta = afterBal !== null && dayStartBal !== null ? (afterBal - dayStartBal) : (Number(grandTotalFallback) || 0);
-    if (balDeltaLabelEl) {
-      balDeltaLabelEl.textContent = hasExplicitSession ? "Thực tăng phiên này" : "Thực tăng trong ngày";
-    }
-    if (balDeltaValEl) {
-      if (delta !== null) {
-        balDeltaValEl.textContent = (delta >= 0 ? "+" : "") + formatNum(delta) + " pts";
-        balDeltaValEl.className = "bal-val " + (delta > 0 ? "delta-pos" : "delta-zero");
-      } else {
-        balDeltaValEl.textContent = "-- pts";
-        balDeltaValEl.className = "bal-val delta-zero";
-      }
-    }
-    if (balDeltaSubEl) {
-      if (delta !== null && hasExplicitSession && dayNetDelta > delta) {
-        balDeltaSubEl.textContent = "Tổng tăng cả ngày: +" + formatNum(dayNetDelta) + " pts";
-      } else if (delta !== null) {
-        balDeltaSubEl.textContent = delta > 0
-          ? "Đã cộng thực tế vào ví Rewards"
-          : "Chưa phát sinh thêm điểm mới ở phiên này";
-      } else {
-        balDeltaSubEl.textContent = "Đang đối chiếu chênh lệch...";
-      }
-    }
-  }
-
-  if (beforePtsParam !== null || afterPtsParam !== null) {
-    renderBalanceTelemetry(null, null, 0);
-  }
-
-  function formatFeaturePointsBadge(f) {
-    if (f.isUtility) {
-      return {
-        text: f.utilityBadge || "Bảo vệ",
-        cls: "utility"
-      };
-    }
-    const pts = Number(f.points) || 0;
-    const max = f.maxPoints !== null && f.maxPoints !== undefined ? Number(f.maxPoints) : null;
-    if (max !== null && max > 0) {
-      const cls = pts >= max ? "earned" : (pts > 0 ? "partial" : "");
-      return {
-        text: "+" + pts + " / " + max + " đ",
-        cls
-      };
-    }
-    if (pts > 0) {
-      return {
-        text: "+" + pts + " đ",
-        cls: "earned"
-      };
-    }
-    if (f.state === "done" && f.badgeWhenZeroDone) {
-      return {
-        text: f.badgeWhenZeroDone,
-        cls: "earned"
-      };
-    }
-    return {
-      text: "0 đ",
-      cls: ""
-    };
+      chrome.runtime.sendMessage({ type: "GET_STATUS" }, st => {
+        if (!st) return;
+        const busyNow = Boolean(st.isBusy || st.isRunning || st.standaloneTask);
+        if (busyNow) {
+          if (donePillBadge) {
+            donePillBadge.className = "done-pill is-running";
+            donePillBadge.textContent = "ĐANG CHẠY BÙ";
+          }
+          if (runCatchUpAllBtn) runCatchUpAllBtn.disabled = true;
+          if (runCatchUpAllLabel) runCatchUpAllLabel.textContent = "⏳ Đang quét & chạy bù mục sót...";
+          if (catchUpNoteSub && st.statusText) {
+            catchUpNoteSub.textContent = String(st.statusText).replace(/^[\s✅⏳❌⚠️🎁⚡ℹ️⏹🛡️📅📰🎯🧭📷💰💻📱💎🔍]+/u, "").trim();
+          }
+          if (totalSearchesEl && Number(st.completedTotal) > total) {
+            totalSearchesEl.textContent = String(st.completedTotal);
+          }
+        } else {
+          clearInterval(busyPollTimer);
+          busyPollTimer = null;
+          loadDoneSummary(true);
+        }
+      });
+    }, 1600);
   }
 
   function renderStreaksSection(streaksSummary) {
@@ -239,21 +147,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const doneStrk = Number(streaksSummary.streaksDoneCount) || 0;
     const totalStrk = Number(streaksSummary.streaksTotalCount) || 0;
     if (streaksProgressPill) {
-      streaksProgressPill.textContent = doneStrk + "/" + totalStrk + " streak đã cho điểm";
+      streaksProgressPill.textContent = doneStrk + "/" + totalStrk + " chuỗi đã xong";
     }
 
-    const bs = streaksSummary.bonusStamps || { current: 0, total: 12, bonusPoints: 1000 };
+    const bs = streaksSummary.bonusStamps || { current: 0, total: 12 };
     const curStamps = Math.max(0, Number(bs.current) || 0);
     const maxStamps = Math.max(1, Number(bs.total) || 12);
-    const bonusPts = Number(bs.bonusPoints) || 1000;
+    const dStreakDays = Number(streaksSummary.dailyStreakDays) || 0;
+
     if (stampsTitleEl) {
-      stampsTitleEl.textContent = formatNum(bonusPts) + " BONUS · Tem tích lũy: " + curStamps + "/" + maxStamps + " ★";
+      const streakPrefix = dStreakDays > 0 ? ("Daily streak: 🔥 " + dStreakDays + " ngày · ") : "";
+      stampsTitleEl.textContent = streakPrefix + "Tem tích lũy: " + curStamps + "/" + maxStamps + " ★";
     }
     if (stampsSubEl) {
       const rem = Math.max(0, maxStamps - curStamps);
       stampsSubEl.textContent = rem > 0
-        ? "Còn " + rem + " tem nữa nhận ngay +" + formatNum(bonusPts) + " điểm (mỗi chuỗi đủ 7 ngày = +1 tem + thưởng mốc ngày 7)"
-        : "Đã đủ " + maxStamps + "/" + maxStamps + " tem — đủ điều kiện nổ hũ +" + formatNum(bonusPts) + " điểm!";
+        ? "Hoàn thành đủ 7 ngày liên tiếp ở các chuỗi bên dưới để tích thêm tem (" + curStamps + "/" + maxStamps + ")"
+        : "Đã tích lũy đủ " + maxStamps + "/" + maxStamps + " tem ★";
     }
     if (stampsDotsEl) {
       stampsDotsEl.innerHTML = "";
@@ -270,9 +180,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const items = Array.isArray(streaksSummary.items) ? streaksSummary.items : [];
     items.forEach(st => {
       const card = document.createElement("div");
-      const statusCls = !st.isEnabled
-        ? "is-off"
-        : (st.isCompletedToday ? "is-done" : (st.isMilestoneTracker ? "is-tracker" : "is-warn"));
+      const statusCls = !st.isEnabled ? "is-off" : (st.isCompletedToday ? "is-done" : "is-warn");
       card.className = "streak-card " + statusCls;
 
       const top = document.createElement("div");
@@ -289,39 +197,30 @@ document.addEventListener("DOMContentLoaded", () => {
       nameWrap.appendChild(nm);
 
       const pill = document.createElement("span");
-      pill.className = "streak-pts-pill";
-      pill.textContent = st.badgeText || (st.isCompletedToday ? ("+" + st.todayStepPoints + " đ") : ("Chưa nhận · +" + st.todayStepPoints + " đ"));
+      pill.className = "streak-state-pill";
+      pill.textContent = st.badgeText || (st.isCompletedToday ? "Đã xong" : "Còn sót");
 
       top.appendChild(nameWrap);
       top.appendChild(pill);
 
-      // 7-day visual step dots (exact match to Microsoft Rewards UI)
+      // 7-day visual step track (pure completion steps, zero points shown)
       const track = document.createElement("div");
       track.className = "streak-steps-track";
-      const sched = Array.isArray(st.dailyPoints) && st.dailyPoints.length > 0 ? st.dailyPoints : [5, 5, 5, 5, 5, 5, 100];
-      const totalDays = sched.length;
+      const totalDays = Math.max(1, Number(st.totalDays) || 7);
       const activeDay = Math.min(totalDays, Math.max(1, Number(st.dayNumber) || 1));
 
       for (let d = 1; d <= totalDays; d++) {
         const stepEl = document.createElement("span");
-        const stepVal = sched[d - 1] || 0;
         const isLast = d === totalDays;
         if (d < activeDay) {
           stepEl.className = "st-step past-done";
           stepEl.textContent = "✓";
         } else if (d === activeDay) {
           stepEl.className = "st-step " + (st.isCompletedToday ? "today-done" : "today-active") + (isLast ? " finale" : "");
-          if (stepVal > 0) {
-            stepEl.textContent = (st.isCompletedToday ? "✓+" : "+") + stepVal;
-          } else {
-            stepEl.textContent = st.isCompletedToday ? "✓" : String(d);
-          }
-        } else if (isLast && stepVal > 0) {
-          stepEl.className = "st-step finale";
-          stepEl.textContent = "★" + stepVal;
+          stepEl.textContent = st.isCompletedToday ? "✓" : String(d);
         } else {
-          stepEl.className = "st-step";
-          stepEl.textContent = String(d);
+          stepEl.className = "st-step" + (isLast ? " finale" : "");
+          stepEl.textContent = isLast ? "★" : String(d);
         }
         track.appendChild(stepEl);
       }
@@ -345,17 +244,6 @@ document.addEventListener("DOMContentLoaded", () => {
       card.appendChild(noteDiv);
       streaksListEl.appendChild(card);
     });
-
-    const extraStreakPts = Number(streaksSummary.standaloneStreakPointsToday) || 0;
-    const pendingStreakPts = Number(streaksSummary.pendingAchievablePointsToday) || 0;
-    if (streaksFootTextEl) {
-      streaksFootTextEl.textContent = pendingStreakPts > 0
-        ? "Điểm cộng riêng từ Streak ngoài 10 tác vụ bên dưới (còn +" + pendingStreakPts + "đ streak chưa làm hôm nay)"
-        : "Đã nhận tối đa các mốc điểm Streak khả dụng trong ngày hôm nay";
-    }
-    if (streaksFootPtsEl) {
-      streaksFootPtsEl.textContent = "+" + formatNum(extraStreakPts) + " đ riêng";
-    }
   }
 
   function renderSummary(summary) {
@@ -374,77 +262,95 @@ document.addEventListener("DOMContentLoaded", () => {
     if (accountEmailPillEl) {
       if (summary.accountEmail) {
         accountEmailPillEl.textContent = summary.accountEmail;
-        accountEmailPillEl.title = "Tài khoản đang đồng bộ: " + summary.accountEmail;
+        accountEmailPillEl.title = "Tài khoản đang kiểm tra: " + summary.accountEmail;
         accountEmailPillEl.style.display = "inline-flex";
       } else {
         accountEmailPillEl.style.display = "none";
       }
     }
 
-    const doneCnt = summary.doneFeaturesCount || 0;
-    const totalCnt = summary.totalFeaturesCount || summary.features.length;
+    const doneCnt = Number(summary.doneFeaturesCount) || 0;
+    const totalCnt = Number(summary.totalFeaturesCount) || summary.features.length;
+    const missingCnt = summary.missingCount !== undefined
+      ? Number(summary.missingCount)
+      : Math.max(0, totalCnt - doneCnt);
+    const missingNames = Array.isArray(summary.missingTaskNames) && summary.missingTaskNames.length > 0
+      ? summary.missingTaskNames
+      : summary.features.filter(f => f.state !== "done").map(f => f.missingLabel || f.name);
+    const autoFixedCnt = Math.max(catchUpParam, Number(summary.catchUpFixedCount) || 0);
+
     if (doneRatioBadge) {
       doneRatioBadge.textContent = doneCnt + "/" + totalCnt + " hoàn tất";
     }
     if (featuresProgressPill) {
-      featuresProgressPill.textContent = doneCnt + "/" + totalCnt + " tính năng xong";
+      featuresProgressPill.textContent = missingCnt > 0
+        ? ("Còn sót " + missingCnt + "/" + totalCnt + " mục")
+        : ("Đủ " + doneCnt + "/" + totalCnt + " tính năng");
     }
-
-    const grandTotal = Number(summary.grandTotalToday) || 0;
-    const featuresSum = Number(summary.featuresPointsSum) || 0;
-    const standaloneStreakPts = Number(summary.standaloneStreakPointsToday) || 0;
-    const otherBonus = Number(summary.otherBonusPoints) || 0;
-
-    if (heroTodayTotal) {
-      heroTodayTotal.textContent = "+" + formatNum(grandTotal) + " điểm";
-    }
-    if (heroTodaySub) {
-      const subParts = ["10 tác vụ: +" + formatNum(featuresSum) + "đ"];
-      if (standaloneStreakPts > 0) subParts.push("Streak riêng: +" + formatNum(standaloneStreakPts) + "đ");
-      if (otherBonus > 0) subParts.push("Thưởng mốc khác: +" + formatNum(otherBonus) + "đ");
-      heroTodaySub.textContent = subParts.join(" · ");
-    }
-
-    if (heroAccountBalance) {
-      heroAccountBalance.textContent =
-        summary.availablePoints !== null && summary.availablePoints !== undefined
-          ? formatNum(summary.availablePoints) + " pts"
-          : "-- pts";
-    }
-    if (heroLifetimeSub) {
-      heroLifetimeSub.textContent =
-        summary.lifetimePoints !== null && summary.lifetimePoints !== undefined && summary.lifetimePoints > 0
-          ? "Tổng tích lũy trọn đời: " + formatNum(summary.lifetimePoints) + " pts"
-          : "Đã đồng bộ dữ liệu Microsoft Rewards";
-    }
-
-    renderBalanceTelemetry(summary.balanceTelemetry || null, summary.availablePoints, grandTotal);
-
-    if (extraBonusRow && extraBonusVal) {
-      if (otherBonus > 0) {
-        extraBonusRow.style.display = "flex";
-        extraBonusVal.textContent = "+" + formatNum(otherBonus) + " đ";
+    if (catchUpStatEl) {
+      if (autoFixedCnt > 0) {
+        catchUpStatEl.textContent = "Đã bù " + autoFixedCnt + " mục";
+      } else if (missingCnt === 0) {
+        catchUpStatEl.textContent = "Đủ 100%";
       } else {
-        extraBonusRow.style.display = "none";
+        catchUpStatEl.textContent = "Sót " + missingCnt + " mục";
       }
     }
 
-    if (tableGrandTotal) {
-      tableGrandTotal.textContent = "+" + formatNum(grandTotal) + " điểm";
+    if (donePillBadge) {
+      if (summary.isBusy) {
+        donePillBadge.className = "done-pill is-running";
+        donePillBadge.textContent = "ĐANG CHẠY BÙ";
+      } else if (missingCnt > 0) {
+        donePillBadge.className = "done-pill has-missing";
+        donePillBadge.textContent = "CÒN SÓT " + missingCnt + " MỤC";
+      } else {
+        donePillBadge.className = "done-pill";
+        donePillBadge.textContent = "ĐỦ 100%";
+      }
     }
-    if (grandTotalFormula) {
-      const parts = summary.features
-        .filter(f => !f.isUtility && Number(f.points) > 0)
-        .map(f => f.name.split(" (")[0] + " (+" + f.points + "đ)");
-      if (standaloneStreakPts > 0) {
-        parts.push("Streak riêng (+" + standaloneStreakPts + "đ)");
+
+    if (auditStatusCard) {
+      auditStatusCard.classList.toggle("is-missing", missingCnt > 0);
+    }
+    if (heroAuditHeadline) {
+      heroAuditHeadline.textContent = missingCnt > 0
+        ? ("Phát hiện " + missingCnt + " mục chưa hoàn tất")
+        : "Không còn mục nào bị bỏ sót";
+    }
+    if (heroAuditSub) {
+      heroAuditSub.textContent = missingCnt > 0
+        ? ("Cần bổ sung: " + missingNames.join(" · "))
+        : "Toàn bộ lượt tìm kiếm PC/Mobile và các nhiệm vụ hôm nay đã đạt tối đa.";
+    }
+
+    if (runCatchUpAllBtn && runCatchUpAllLabel) {
+      runCatchUpAllBtn.disabled = Boolean(summary.isBusy);
+      runCatchUpAllBtn.classList.toggle("has-missing", missingCnt > 0);
+      if (summary.isBusy) {
+        runCatchUpAllLabel.textContent = "⏳ Đang quét & chạy bù mục sót...";
+      } else if (missingCnt > 0) {
+        runCatchUpAllLabel.textContent = "⚡ Quét & Chạy bù " + missingCnt + " mục còn sót";
+      } else {
+        runCatchUpAllLabel.textContent = "🔄 Quét kiểm tra lại & Chạy nốt nếu sót";
       }
-      if (otherBonus > 0) {
-        parts.push("Thưởng mốc khác (+" + otherBonus + "đ)");
+    }
+    if (catchUpNoteSub) {
+      if (summary.isBusy && summary.statusText) {
+        catchUpNoteSub.textContent = String(summary.statusText).replace(/^[\s✅⏳❌⚠️🎁⚡ℹ️⏹🛡️📅📰🎯🧭📷💰💻📱💎🔍]+/u, "").trim();
+      } else if (Array.isArray(summary.catchUpFixedLabels) && summary.catchUpFixedLabels.length > 0) {
+        catchUpNoteSub.textContent = "Đã tự động chạy bù: " + summary.catchUpFixedLabels.join(", ");
+      } else {
+        catchUpNoteSub.textContent = missingCnt > 0
+          ? "Bấm nút trên để tự động chạy bổ sung đúng các mục đang thiếu"
+          : "Hệ thống đã quét kiểm tra lần cuối — tất cả tác vụ đều đã hoàn tất";
       }
-      grandTotalFormula.textContent = parts.length > 0
-        ? parts.join(" · ")
-        : "Chưa phát sinh điểm mới hoặc đang chờ Microsoft đồng bộ";
+    }
+
+    if (auditFooterText) {
+      auditFooterText.textContent = missingCnt > 0
+        ? "Còn " + missingCnt + " mục chưa đủ tiến độ · Hãy bấm Chạy bù để hoàn tất nốt."
+        : "Đã hoàn thành đầy đủ 10/10 hạng mục · Kiểm tra điểm tổng trực tiếp trên trang Microsoft Rewards.";
     }
 
     if (featuresListEl) {
@@ -482,24 +388,27 @@ document.addEventListener("DOMContentLoaded", () => {
         infoDiv.appendChild(nameRow);
         infoDiv.appendChild(detailDiv);
 
-        const ptsInfo = formatFeaturePointsBadge(f);
-        const ptsSpan = document.createElement("span");
-        ptsSpan.className = "f-points" + (ptsInfo.cls ? " " + ptsInfo.cls : "");
-        ptsSpan.textContent = ptsInfo.text;
+        const badgeSpan = document.createElement("span");
+        badgeSpan.className = "f-status-badge";
+        badgeSpan.textContent = f.statusBadge || (st === "done" ? "Hoàn tất" : "Còn thiếu");
 
         const runBtn = document.createElement("button");
         runBtn.className = "f-run-btn";
         runBtn.disabled = Boolean(summary.isBusy);
-        runBtn.textContent = st === "done" ? "Chạy lại" : "Chạy ngay";
+        runBtn.textContent = st === "done" ? "Chạy lại" : "Chạy bù";
         runBtn.addEventListener("click", () => runFeatureFromDonePage(f, runBtn, detailDiv));
 
         row.appendChild(iconBox);
         row.appendChild(infoDiv);
-        row.appendChild(ptsSpan);
+        row.appendChild(badgeSpan);
         row.appendChild(runBtn);
 
         featuresListEl.appendChild(row);
       });
+    }
+
+    if (summary.isBusy) {
+      startBusyPolling();
     }
   }
 
@@ -518,7 +427,7 @@ document.addEventListener("DOMContentLoaded", () => {
         refreshSummaryBtn.disabled = false;
       }
       if (refreshSummaryLabel) {
-        refreshSummaryLabel.textContent = "Đồng bộ điểm";
+        refreshSummaryLabel.textContent = "Quét kiểm tra lại";
       }
       if (res && Array.isArray(res.features)) {
         renderSummary(res);
@@ -533,7 +442,7 @@ document.addEventListener("DOMContentLoaded", () => {
     btnEl.disabled = true;
     btnEl.textContent = "Đang chạy...";
     if (detailEl) {
-      detailEl.textContent = "Đang thực thi tác vụ, vui lòng chờ...";
+      detailEl.textContent = "Đang chạy bổ sung mục này, vui lòng chờ...";
     }
     const payload = { type: feature.actionType };
     if (feature.actionMode) {
@@ -545,7 +454,26 @@ document.addEventListener("DOMContentLoaded", () => {
       payload.keepTabOpen = false;
     }
     chrome.runtime.sendMessage(payload, () => {
-      setTimeout(() => loadDoneSummary(true), 800);
+      startBusyPolling();
+      setTimeout(() => loadDoneSummary(true), 1000);
+    });
+  }
+
+  if (runCatchUpAllBtn) {
+    runCatchUpAllBtn.addEventListener("click", () => {
+      if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+        return;
+      }
+      runCatchUpAllBtn.disabled = true;
+      if (runCatchUpAllLabel) {
+        runCatchUpAllLabel.textContent = "⏳ Đang quét & chạy bù mục sót...";
+      }
+      if (catchUpNoteSub) {
+        catchUpNoteSub.textContent = "Đang kiểm tra toàn bộ 10 mục và tự động chạy nốt phần còn thiếu...";
+      }
+      chrome.runtime.sendMessage({ type: "RUN_CATCH_UP_ALL", silentDoneTab: true }, () => {
+        startBusyPolling();
+      });
     });
   }
 
