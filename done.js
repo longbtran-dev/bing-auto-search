@@ -6,6 +6,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const completedAtParam = params.get("completedAt");
   const startedAtParam = params.get("startedAt");
   const versionParam = params.get("version");
+  const beforePtsParam = params.get("beforePts");
+  const afterPtsParam = params.get("afterPts");
 
   const totalSearchesEl = document.getElementById("totalSearches");
   const modeEl = document.getElementById("mode");
@@ -24,6 +26,14 @@ document.addEventListener("DOMContentLoaded", () => {
   const heroTodaySub = document.getElementById("heroTodaySub");
   const heroAccountBalance = document.getElementById("heroAccountBalance");
   const heroLifetimeSub = document.getElementById("heroLifetimeSub");
+  const balBeforeLabelEl = document.getElementById("balBeforeLabel");
+  const balBeforeValEl = document.getElementById("balBeforeVal");
+  const balBeforeSubEl = document.getElementById("balBeforeSub");
+  const balAfterValEl = document.getElementById("balAfterVal");
+  const balAfterSubEl = document.getElementById("balAfterSub");
+  const balDeltaLabelEl = document.getElementById("balDeltaLabel");
+  const balDeltaValEl = document.getElementById("balDeltaVal");
+  const balDeltaSubEl = document.getElementById("balDeltaSub");
   const featuresProgressPill = document.getElementById("featuresProgressPill");
   const featuresListEl = document.getElementById("featuresList");
   const streaksProgressPill = document.getElementById("streaksProgressPill");
@@ -112,6 +122,81 @@ document.addEventListener("DOMContentLoaded", () => {
       : "v" + (chrome.runtime?.getManifest?.()?.version || "2.4.0");
   }
 
+  function renderBalanceTelemetry(bt, availablePointsFallback, grandTotalFallback) {
+    const hasParamBefore = beforePtsParam !== null && beforePtsParam !== "" && Number.isFinite(Number(beforePtsParam));
+    const hasParamAfter = afterPtsParam !== null && afterPtsParam !== "" && Number.isFinite(Number(afterPtsParam));
+
+    const beforeBal = bt && Number.isFinite(Number(bt.beforeBalance))
+      ? Number(bt.beforeBalance)
+      : (hasParamBefore ? Number(beforePtsParam) : null);
+    const afterBal = bt && Number.isFinite(Number(bt.afterBalance))
+      ? Number(bt.afterBalance)
+      : (availablePointsFallback !== null && availablePointsFallback !== undefined && Number.isFinite(Number(availablePointsFallback))
+          ? Number(availablePointsFallback)
+          : (hasParamAfter ? Number(afterPtsParam) : null));
+    const dayStartBal = bt && Number.isFinite(Number(bt.dayStartBalance))
+      ? Number(bt.dayStartBalance)
+      : (afterBal !== null && Number.isFinite(Number(grandTotalFallback)) ? Math.max(0, afterBal - Number(grandTotalFallback)) : null);
+    const hasExplicitSession = bt ? Boolean(bt.hasExplicitSession) : hasParamBefore;
+
+    if (balBeforeLabelEl) {
+      balBeforeLabelEl.textContent = hasExplicitSession ? "Điểm trước khi cày" : "Điểm đầu chu kỳ ngày";
+    }
+    if (balBeforeValEl) {
+      balBeforeValEl.textContent = beforeBal !== null ? formatNum(beforeBal) + " pts" : "-- pts";
+    }
+    if (balBeforeSubEl) {
+      if (hasExplicitSession && dayStartBal !== null && beforeBal !== null && dayStartBal < beforeBal) {
+        balBeforeSubEl.textContent = "Đầu chu kỳ ngày: " + formatNum(dayStartBal) + " pts";
+      } else if (hasExplicitSession && bt?.sessionStartedAt) {
+        balBeforeSubEl.textContent = "Ghi nhận lúc " + formatTime(new Date(bt.sessionStartedAt));
+      } else if (!hasExplicitSession && dayStartBal !== null) {
+        balBeforeSubEl.textContent = "Mốc mở đầu chu kỳ Rewards hôm nay";
+      } else {
+        balBeforeSubEl.textContent = "Mốc trước khi chạy tác vụ";
+      }
+    }
+
+    if (balAfterValEl) {
+      balAfterValEl.textContent = afterBal !== null ? formatNum(afterBal) + " pts" : "-- pts";
+    }
+    if (balAfterSubEl) {
+      balAfterSubEl.textContent = afterBal !== null
+        ? "Số dư thực tế trên Microsoft Rewards"
+        : "Đang đồng bộ số dư...";
+    }
+
+    const delta = afterBal !== null && beforeBal !== null ? (afterBal - beforeBal) : null;
+    const dayNetDelta = afterBal !== null && dayStartBal !== null ? (afterBal - dayStartBal) : (Number(grandTotalFallback) || 0);
+    if (balDeltaLabelEl) {
+      balDeltaLabelEl.textContent = hasExplicitSession ? "Thực tăng phiên này" : "Thực tăng trong ngày";
+    }
+    if (balDeltaValEl) {
+      if (delta !== null) {
+        balDeltaValEl.textContent = (delta >= 0 ? "+" : "") + formatNum(delta) + " pts";
+        balDeltaValEl.className = "bal-val " + (delta > 0 ? "delta-pos" : "delta-zero");
+      } else {
+        balDeltaValEl.textContent = "-- pts";
+        balDeltaValEl.className = "bal-val delta-zero";
+      }
+    }
+    if (balDeltaSubEl) {
+      if (delta !== null && hasExplicitSession && dayNetDelta > delta) {
+        balDeltaSubEl.textContent = "Tổng tăng cả ngày: +" + formatNum(dayNetDelta) + " pts";
+      } else if (delta !== null) {
+        balDeltaSubEl.textContent = delta > 0
+          ? "Đã cộng thực tế vào ví Rewards"
+          : "Chưa phát sinh thêm điểm mới ở phiên này";
+      } else {
+        balDeltaSubEl.textContent = "Đang đối chiếu chênh lệch...";
+      }
+    }
+  }
+
+  if (beforePtsParam !== null || afterPtsParam !== null) {
+    renderBalanceTelemetry(null, null, 0);
+  }
+
   function formatFeaturePointsBadge(f) {
     if (f.isUtility) {
       return {
@@ -185,7 +270,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const items = Array.isArray(streaksSummary.items) ? streaksSummary.items : [];
     items.forEach(st => {
       const card = document.createElement("div");
-      const statusCls = !st.isEnabled ? "is-off" : (st.isCompletedToday ? "is-done" : "is-warn");
+      const statusCls = !st.isEnabled
+        ? "is-off"
+        : (st.isCompletedToday ? "is-done" : (st.isMilestoneTracker ? "is-tracker" : "is-warn"));
       card.className = "streak-card " + statusCls;
 
       const top = document.createElement("div");
@@ -330,6 +417,8 @@ document.addEventListener("DOMContentLoaded", () => {
           ? "Tổng tích lũy trọn đời: " + formatNum(summary.lifetimePoints) + " pts"
           : "Đã đồng bộ dữ liệu Microsoft Rewards";
     }
+
+    renderBalanceTelemetry(summary.balanceTelemetry || null, summary.availablePoints, grandTotal);
 
     if (extraBonusRow && extraBonusVal) {
       if (otherBonus > 0) {
